@@ -2,7 +2,8 @@ using ConstructiveGeometry
 using Test
 using StaticArrays
 using LinearAlgebra
-
+using GLMakie
+using Makie: save
 G = ConstructiveGeometry
 
 @testset "2d" begin#««
@@ -52,6 +53,17 @@ end
 @test color("red")*s == color("red", s)
 end
 end
+@testset "examples" begin
+# just make sure they run without erroring
+cd(mktempdir()) do
+    include(joinpath(@__DIR__, "../examples/sphere_cube.jl"))
+    include(joinpath(@__DIR__, "../examples/logo.jl"))
+    include(joinpath(@__DIR__, "../examples/crown.jl"))
+end
+end
+include("shapes.jl")
+
+
 # @testset "Convex hull" begin #««1
 # using ConstructiveGeometry: convex_hull, convex_hull_list
 # P(x...) = Point(Float64.(x)...)

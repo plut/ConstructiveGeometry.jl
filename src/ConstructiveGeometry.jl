@@ -2479,8 +2479,7 @@ function plot!(scene::SceneLike, m::TriangleMesh; kwargs...)
 	end
 	fmat = collect(1:size(vmat, 1))
 	attr = [ a[fld1(i,3)] for i in 1:size(vmat, 1)]
-	Makie_mesh_bang(scene, vmat, fmat, color=attr; # opaque!
-		lightposition=Makie.Vec3f0(5e3,1e3, 10e3), kwargs... )
+	Makie_mesh_bang(scene, vmat, fmat, color=attr; kwargs... )
 # 	return scene
 end
 
@@ -2491,8 +2490,7 @@ function plot!(scene::SceneLike, m::TriangleMesh{<:Real,Nothing};
 	v = TriangleMeshes.vertices(m); f = TriangleMeshes.faces(m);
 	vmat = [ p[j] for p in v, j in 1:3 ]
 	fmat = [ q[j] for q in f, j in 1:3 ]
-	Makie_mesh_bang(scene, vmat, fmat; transparency=true,
-		lightposition=Makie.Vec3f0(5e3,1e3,10e3), kwargs...)
+	Makie_mesh_bang(scene, vmat, fmat; transparency=true, kwargs...)
 end
 
 @inline plot!(scene::SceneLike, s::ShapeMesh; kwargs...) =
@@ -2512,9 +2510,7 @@ function plot!(scene::SceneLike, p::Shapes.PolygonXor;
 	v = Shapes.vertices(p)
 	tri = Shapes.triangulate(p)
 	m = [ t[j] for t in tri, j in 1:3 ]
-	Makie_mesh_bang(scene, v, m,
-		specular=Makie.Vec3f0(0,0,0), diffuse=Makie.Vec3f0(0,0,0),
-		color=color; kwargs...)
+	Makie_mesh_bang(scene, v, m, color=color; kwargs...)
 # 	return scene
 end
 

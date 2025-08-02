@@ -1,6 +1,5 @@
-push!(LOAD_PATH, "src/", "../src/")
 using Documenter
-include("../src/ConstructiveGeometry.jl"); using .ConstructiveGeometry
+using ConstructiveGeometry
 makedocs(
 	pages = [
 		"index.md",
@@ -13,7 +12,7 @@ makedocs(
 	],
 # 	modules = [ConstructiveGeometry],
 	sitename="ConstructiveGeometry.jl",
-	format=Documenter.HTML(prettyurls=get(ENV,"CI",nothing) !=nothing),
+	format=Documenter.HTML(prettyurls=get(ENV,"CI",nothing) != nothing),
 )
 
 deploydocs(

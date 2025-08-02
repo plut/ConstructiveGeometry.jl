@@ -14,6 +14,7 @@ using StaticArrays
 using FixedPointNumbers
 using FastClosures
 include("LibTriangle.jl"); using .LibTriangle
+using ..ConvexHull
 using DataStructures # SortedSet
 import Clipper
 
@@ -327,7 +328,7 @@ end
 
 @inline area(shape::PolygonXor) = sum(area.(paths(shape)))
 @inline convex_hull(shape::PolygonXor{T}...) where{T} =
-	PolygonXor{T}(convex_hull([vertices.(shape)...;]))
+	PolygonXor{T}(ConvexHull.convex_hull([vertices.(shape)...;]))
 
 # Minkowski sum of polygons and their unions ««1
 """
