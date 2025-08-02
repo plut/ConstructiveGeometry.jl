@@ -61,6 +61,7 @@ cd(mktempdir()) do
     include(joinpath(@__DIR__, "../examples/crown.jl"))
 end
 end
+include("shapes.jl")
 
 
 # @testset "Convex hull" begin #««1
