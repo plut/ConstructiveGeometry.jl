@@ -31,6 +31,7 @@ DataStructures = "0.18.22"
 FastClosures = "0.3.2"
 FileIO = "1.17.0"
 FixedPointNumbers = "0.8.5"
+GLMakie = "0.13.4"
 GLPK = "1.2.1"
 HypergeometricFunctions = "0.3.28"
 IGLWrap_jll = "2.6.0"
@@ -45,7 +46,8 @@ Unitful = "1.24.0"
 julia = "1.10"
 
 [extras]
+GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["GLMakie", "Test"]
