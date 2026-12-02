@@ -65,7 +65,7 @@ const _CLIPPER_ENUM = (#««
 @inline toc(x) = toc.(x) # recursively...
 
 @inline fromc(x::Int64) = Float64(reinterpret(_CLIPPER_FIXED,x))
-@inline fromc(x::Clipper.Point64) = SA[fromc(x.X), fromc(x.Y)]
+@inline fromc(x::Clipper.Point64) = SA[fromc(x.x), fromc(x.y)]
 @inline fromc(x::StaticVector) = SA[fromc.(x)...]
 @inline fromc(x) = fromc.(x)
 
@@ -102,12 +102,12 @@ const _CLIPPER_ENUM = (#««
 		v1::AbstractVector{Path{2,T}},
 		v2::AbstractVector{Path{2,T}};
 		fill = :nonzero)::Vector{Path{2,T}} where {T}
-	c = Clipper.Clip()
-	Clipper.add_paths!(c, toc(v1), Clipper.PolyTypeSubject, true) # closed=true
-	Clipper.add_paths!(c, toc(v2), Clipper.PolyTypeClip, true)
+	c = Clipper.Clipper64()
+	Clipper.add_subject!(c, toc(v1)) # closed=true
+	Clipper.add_clip!(c, toc(v2))
 
 	f = _CLIPPER_ENUM.fill[fill]
-	return fromc(Clipper.execute(c, _CLIPPER_ENUM.clip[op], f, f)[2])
+	return fromc(Clipper.execute(c, _CLIPPER_ENUM.clip[op], f)[1])
 end
 @inline function offset(v::AbstractVector{<:Path{2}}, r::Real;
 		join = :round,
@@ -118,7 +118,7 @@ end
 	c = Clipper.ClipperOffset(miter_limit, precision*_CLIPPER_ONE)
 	Clipper.add_paths!(c, toc(v),
 		_CLIPPER_ENUM.join[join], _CLIPPER_ENUM.ends[ends])
-	return fromc(Clipper.execute(c, r*_CLIPPER_ONE))
+	return fromc(Clipper.execute(c, r*_CLIPPER_ONE)[1])
 end
 @inline function offset(v::AbstractVector{<:Path{2}}, r::AbstractVector{<:Real};
 		join = :round,
@@ -131,16 +131,16 @@ end
 	c = Clipper.ClipperOffset(miter_limit, precision*_CLIPPER_ONE)
 	Clipper.add_paths!(c, toc(v),
 		_CLIPPER_ENUM.join[join], _CLIPPER_ENUM.ends[ends])
-	return [ fromc(Clipper.execute(c, ρ*_CLIPPER_ONE)) for ρ in r]
+	return [ fromc(Clipper.execute(c, ρ*_CLIPPER_ONE)[1]) for ρ in r]
 end
 @inline simplify(p::AbstractVector{<:Path{2}}; fill=:nonzero) =
-	fromc(Clipper.simplify_polygons(toc(p), _CLIPPER_ENUM.fill[fill]))
+	fromc(Clipper.union_self(toc(p), _CLIPPER_ENUM.fill[fill]))
 """
     orientation(p::Path{2})
 
 Returns `true` iff p is a direct loop (i.e. if area >= 0).
 """
-@inline orientation(p::Path{2}) = Clipper.orientation(toc(p))
+@inline orientation(p::Path{2}) = Clipper.is_positive(toc(p))
 @inline area(p::Path{2}) = Clipper.area(toc(p)) / _CLIPPER_ONE^2
 
 """
@@ -152,7 +152,7 @@ given polygon.
 Polygon is assumed not self-intersecting.
 """
 @inline point_in_polygon(point::StaticVector{2}, path) =
-	Clipper.pointinpolygon(toc(point), toc(path))
+	Clipper.point_in_polygon(toc(point), toc(path))
 
 # # convex hull of 2d points (monotone chain)««1
 # # this is the version using MiniQhull: #««
@@ -303,7 +303,7 @@ function identify_polygons(s::PolygonXor)
 	c = 0 # number of connected components
 	for i in 1:n
 		# if this is a hole, then it will have m[i,j] > 0 for some i
-		k = findfirst(m[i,:] .> 0)
+		k = findfirst(m[i,:] .== :inside)
 		if k == nothing
 			index[i] = (c+= 1)
 		else
