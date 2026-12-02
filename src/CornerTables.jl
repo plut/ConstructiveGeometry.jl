@@ -5,7 +5,7 @@ module CornerTables
 # writing accessor functions for meshes.
 struct NamedIndex{S,T<:Signed}<:Integer i::T; end
 @inline int(i::NamedIndex) = i.i
-@inline Integer(i::NamedIndex) = int(i)
+@inline Base.Integer(i::NamedIndex) = int(i)
 @inline (T::Type{<:Integer})(i::NamedIndex) = T(Integer(i))
 @inline NamedIndex{S,T}(i::NamedIndex{S,T}) where{S,T<:Signed}=
 	NamedIndex{S,T}(int(i))

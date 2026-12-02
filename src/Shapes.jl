@@ -53,19 +53,19 @@ const _CLIPPER_ENUM = (#««
 		miter =Clipper.JoinTypeMiter,
 	),
 	fill=(
-		nonzero=Clipper.PolyFillTypeNonZero,
-		evenodd=Clipper.PolyFillTypeEvenOdd,
-		positive=Clipper.PolyFillTypePositive,
+		nonzero=Clipper.FillRuleNonZero,
+		evenodd=Clipper.FillRuleEvenOdd,
+		positive=Clipper.FillRulePositive,
 	),
 )#»»
 # conversions««2
 
 @inline toc(x::Real) = reinterpret(convert(_CLIPPER_FIXED, x))
-@inline toc(x::StaticVector{2,<:Real}) = Clipper.IntPoint(toc.(x)...)
+@inline toc(x::StaticVector{2,<:Real}) = Clipper.Point64(toc.(x)...)
 @inline toc(x) = toc.(x) # recursively...
 
 @inline fromc(x::Int64) = Float64(reinterpret(_CLIPPER_FIXED,x))
-@inline fromc(x::Clipper.IntPoint) = SA[fromc(x.X), fromc(x.Y)]
+@inline fromc(x::Clipper.Point64) = SA[fromc(x.X), fromc(x.Y)]
 @inline fromc(x::StaticVector) = SA[fromc.(x)...]
 @inline fromc(x) = fromc.(x)
 

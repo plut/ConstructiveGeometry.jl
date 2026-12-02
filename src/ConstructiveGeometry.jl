@@ -124,8 +124,9 @@ end
 	Reflection{T, SVector{length(v),T}}(v, transpose(v*inv(dot(v,v))))
 
 # allow this to behave as a StaticMatrix when needed:
-@inline Size(::Type{Reflection{T,V}}) where{T,V} = (Size(V,1), Size(V,1))
-@inline Size(r::Reflection) = Size(typeof(r))
+@inline StaticArrays.Size(::Type{Reflection{T,V}}) where{T,V} =
+	(Size(V,1), Size(V,1))
+@inline StaticArrays.Size(r::Reflection) = Size(typeof(r))
 @inline Base.size(r::Reflection) = (size(r.axis,1), size(r.axis,1),)
 @inline det(r::Reflection) = -one(eltype(r))
 @inline tr(r::Reflection) = size(r,1)-2*one(eltype(r))
@@ -2480,7 +2481,8 @@ function plot!(scene::SceneLike, m::TriangleMesh; kwargs...)
 	fmat = collect(1:size(vmat, 1))
 	attr = [ a[fld1(i,3)] for i in 1:size(vmat, 1)]
 	Makie_mesh_bang(scene, vmat, fmat, color=attr; # opaque!
-		lightposition=Makie.Vec3f0(5e3,1e3, 10e3), kwargs... )
+#  		lightposition=Makie.Vec3f(5e3,1e3, 10e3),
+		kwargs... )
 # 	return scene
 end
 
@@ -2492,7 +2494,8 @@ function plot!(scene::SceneLike, m::TriangleMesh{<:Real,Nothing};
 	vmat = [ p[j] for p in v, j in 1:3 ]
 	fmat = [ q[j] for q in f, j in 1:3 ]
 	Makie_mesh_bang(scene, vmat, fmat; transparency=true,
-		lightposition=Makie.Vec3f0(5e3,1e3,10e3), kwargs...)
+#  		lightposition=Makie.Vec3f(5e3,1e3,10e3),
+		kwargs...)
 end
 
 @inline plot!(scene::SceneLike, s::ShapeMesh; kwargs...) =
@@ -2513,7 +2516,7 @@ function plot!(scene::SceneLike, p::Shapes.PolygonXor;
 	tri = Shapes.triangulate(p)
 	m = [ t[j] for t in tri, j in 1:3 ]
 	Makie_mesh_bang(scene, v, m,
-		specular=Makie.Vec3f0(0,0,0), diffuse=Makie.Vec3f0(0,0,0),
+		specular=Makie.Vec3f(0,0,0), diffuse=Makie.Vec3f(0,0,0),
 		color=color; kwargs...)
 # 	return scene
 end
