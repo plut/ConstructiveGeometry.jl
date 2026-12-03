@@ -6,7 +6,8 @@ It keeps the upstream Julia 1.12 requirement and the docs workspace.
 The first commit completes the released Clipper 0.7 offset migration and
 tests two disconnected contours. The second fixes Bézier interpolation
 type inference and subdivision validation. These commits can be adopted
-separately. The third adds this guide.
+separately. The third adds this guide. A fourth supplies the required
+closed-path flag for polygon Minkowski sums in Clipper 0.7.
 
 ## Review order
 

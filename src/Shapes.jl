@@ -410,7 +410,7 @@ function minkowski_sum(m1::PolygonXor, m2::PolygonXor)#««
 	result = nothing
 	for p1 in m1c, p2 in m2c
 		# vector of paths
-		s = fromc(Clipper.minkowski_sum(toc(p1), toc(p2)))
+		s = fromc(Clipper.minkowski_sum(toc(p1), toc(p2), true))
 		s = PolygonXor(simplify(s; fill=:nonzero))
 		result = (result == nothing) ? s : clip(:union, result, s);
 
