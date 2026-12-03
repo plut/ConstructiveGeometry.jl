@@ -1,4 +1,4 @@
-isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("../BasicGeometry.jl")
 
 module LibTriangle
 using Triangulate: Triangulate

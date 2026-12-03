@@ -1,4 +1,4 @@
-include("../src/Shapes.jl")
+include("../src/legacy/Shapes.jl")
 using Test
 using StaticArrays
 

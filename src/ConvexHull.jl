@@ -1,30 +1,50 @@
-isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
+
+isdefined(@__MODULE__, :PlanarGeometry) || include("PlanarGeometry.jl")
 
 module ConvexHull
+import ..PlanarGeometry
+using ..PlanarGeometry: det2
 using LinearAlgebra
 using StaticArrays
 
 import Polyhedra # for convex hull
 import GLPK
 
-using ..BasicGeometry: det2, convex_hull_list, triangulate_face
-include("Projectors.jl")
-using .Projectors
+using ..Projectors
+# using MiniQhull
 
+# Unordered convex facets use all distinct projected sites.
+using ..PlanarGeometry: triangulate_face, convex_hull_list
 # Polyhedra interface««1
 @inline polyhedra_lib(T::Type{<:Real}) =
 	Polyhedra.DefaultLibrary{T}(GLPK.Optimizer)
 
-# fixing an oversight in Polyhedra.jl: it has multiplications but no
-# divisions
-@inline Base.:(/)(h::Polyhedra.HyperPlane, α::Real) =
-	Polyhedra.HyperPlane(h.a / α, h.β / α)
+# converts path to matrix with points as rows:
+@inline poly_vrep(points::AbstractVector) = vcat(transpose.(Vector.(points))...)
+@inline poly_vrep(points::Matrix) = points
+@inline poly_eltype(points::AbstractVector) = eltype(eltype(points))
+@inline poly_eltype(points::Matrix) = eltype(points)
+"""
+    vpoly(points...)
+
+Returns a `Polyhedra.polyhedron` in vrep from a list of points.
+"""
+@inline function vpoly(points; lib=true)
+	PH = Polyhedra
+	if lib
+		return PH.polyhedron(PH.vrep(poly_vrep(points)),
+			polyhedra_lib(poly_eltype(points)))
+	else
+		return PH.polyhedron(PH.vrep(poly_vrep(points)))
+	end
+end
 
 # HRepElement is the supertype of HalfSpace and HyperPlane
 @inline direction(h::Polyhedra.HRepElement) = h.a
 @inline function normalize(h::Polyhedra.HRepElement)
 	n = norm(direction(h))
-	(n ≠ 0) ? (h / n) : h
+	iszero(n) ? h : typeof(h)(h.a / n, h.β / n)
 end
 @inline (h::Polyhedra.HRepElement)(p) = dot(h.a, p) - h.β
 @inline ∈(p, h::Polyhedra.HyperPlane) = iszero(h(p))
@@ -32,15 +52,19 @@ end
 		h::Polyhedra.HRepElement) = T(h.a, h.β)
 
 # 2d convex hull ««1
+
+
+
+
+
 """
     convex_hull([vector of 2d points])
 
 Returns the convex hull (as a vector of 2d points, ordered in direct
 order).
 """
-function convex_hull(points::AbstractVector{<:StaticVector{2}})
-	return points[convex_hull_list(points)]
-end
+@inline convex_hull(points::AbstractVector{<:StaticVector{2}}) =
+	points[convex_hull_list(points)]
 
 # """
 #     convex_hull(x::Geometry{3}...)
@@ -98,16 +122,19 @@ end
 
 # 3d convex hull««1
 """
-    convex_hull(vector of 3d points)
+    convex_hull(points::AbstractVector{<:StaticVector{3}})
 
-Returns the convex hull of these points, as a pair `(points, faces)`.
-All the faces are triangles.
+Build the hull of 3D static vectors using a Float64 polyhedral computation.
+Return `(points, faces)` with hull vertices converted to the input scalar
+type and oriented triangular facets indexing these output vertices. For a
+full-dimensional hull, each triangle faces its supporting halfspace's
+outward normal. Empty input returns two typed empty vectors.
 """
 function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
-	isempty(p) && return (points=SVector{3,T}[], faces=SVector{3,Int}[])
-	M = reduce(hcat, p)
+	isempty(p) && return (points=SVector{3,T}[],faces=SVector{3,Int}[])
+	M = Float64[p[j] for p in p, j in 1:3]
 	PH = Polyhedra
-	poly = PH.polyhedron(PH.vrep(transpose(M)), polyhedra_lib(T))
+	poly = PH.polyhedron(PH.vrep(M), polyhedra_lib(Float64))
 	PH.removevredundancy!(poly)
 	V = SVector{3,T}.(collect(PH.points(poly)))
 
@@ -116,7 +143,6 @@ function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
 		h = PH.get(poly, i)
 		pts = PH.incidentpointindices(poly, i) # vector of indices of points
 		vlist = [SVector{3,T}(PH.get(poly, j)) for j in pts]
-		length(vlist) ≥ 3 || continue
 		for t in triangulate_face(vlist; direction=h.a)
 			push!(triangles, ntuple(k -> pts[t[k]].value, 3))
 		end

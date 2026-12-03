@@ -24,15 +24,15 @@ import Base: *, +, -, ∈, inv, sign, iszero
 import AbstractTrees: AbstractTrees, children
 
 # sub-packages:
-include("ConvexHull.jl")
+include("legacy/ConvexHull.jl")
 using .ConvexHull
-include("Shapes.jl")
+include("legacy/Shapes.jl")
 using .Shapes
-include("TriangleMeshes.jl")
+include("legacy/TriangleMeshes.jl")
 using .TriangleMeshes
 include("Bezier.jl")
 using .Bezier
-include("Voronoi.jl")
+include("legacy/Voronoi.jl")
 
 # General tools««1
 struct Consecutives{T,V} <: AbstractVector{T}

@@ -1,4 +1,4 @@
-isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("../BasicGeometry.jl")
 isdefined(@__MODULE__, :LibTriangle) || include("LibTriangle.jl")
 
 """
@@ -18,7 +18,7 @@ using FixedPointNumbers
 using FastClosures
 import ..BasicGeometry
 using ..BasicGeometry: convex_hull_list
-include("ShapeLoops.jl")
+include("../ShapeLoops.jl")
 using ..LibTriangle
 using DataStructures # SortedSet
 import Clipper
