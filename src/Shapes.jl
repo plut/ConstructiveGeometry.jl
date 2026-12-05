@@ -41,11 +41,11 @@ const _CLIPPER_ENUM = (#««
 	),
 	# the enum order in `Clipper.jl` is wrong, we fix it here:
 	ends=(
-		fill  = Clipper.EndType(0), #Clipper.EndTypeClosedPolygon,
-		loop  = Clipper.EndType(1), #Clipper.EndTypeClosedLine,
-		butt  = Clipper.EndType(2), #Clipper.EndTypeOpenButt,
-		square= Clipper.EndType(3), #Clipper.EndTypeOpenSquare,
-		round = Clipper.EndType(4), #Clipper.EndTypeOpenRound,
+		fill  = Clipper.EndTypePolygon,
+		loop  = Clipper.EndTypeJoined,
+		butt  = Clipper.EndTypeButt,
+		square= Clipper.EndTypeSquare,
+		round = Clipper.EndTypeRound,
 	),
 	join=(
 		square=Clipper.JoinTypeSquare,
@@ -102,7 +102,7 @@ const _CLIPPER_ENUM = (#««
 		v1::AbstractVector{Path{2,T}},
 		v2::AbstractVector{Path{2,T}};
 		fill = :nonzero)::Vector{Path{2,T}} where {T}
-	c = Clipper.Clipper64()
+	c = Clipper.Clipper64(; preserve_collinear=false)
 	Clipper.add_subject!(c, toc(v1)) # closed=true
 	Clipper.add_clip!(c, toc(v2))
 
@@ -115,10 +115,11 @@ end
 		miter_limit = 2.,
 		precision = 0.2
 		)::Vector{Path{2,Float64}}
-	c = Clipper.ClipperOffset(miter_limit, precision*_CLIPPER_ONE)
-	Clipper.add_paths!(c, toc(v),
+	c = Clipper.ClipperOffset(miter_limit = Float64(miter_limit),
+		arc_tolerance = Float64(precision*_CLIPPER_ONE))
+	Clipper.add_path!(c, toc(v),
 		_CLIPPER_ENUM.join[join], _CLIPPER_ENUM.ends[ends])
-	return fromc(Clipper.execute(c, r*_CLIPPER_ONE)[1])
+	return fromc(Clipper.execute(c, r*_CLIPPER_ONE))
 end
 @inline function offset(v::AbstractVector{<:Path{2}}, r::AbstractVector{<:Real};
 		join = :round,
@@ -128,10 +129,11 @@ end
 		)::Vector{Vector{Path{2,Float64}}}
 	# “Simultaneously” computes offset for several offset values.
 	# Used by path_extrude().
-	c = Clipper.ClipperOffset(miter_limit, precision*_CLIPPER_ONE)
-	Clipper.add_paths!(c, toc(v),
+	c = Clipper.ClipperOffset(; miter_limit = Float64(miter_limit),
+		arc_tolerance = Float64(precision*_CLIPPER_ONE))
+	Clipper.add_path!(c, toc(v),
 		_CLIPPER_ENUM.join[join], _CLIPPER_ENUM.ends[ends])
-	return [ fromc(Clipper.execute(c, ρ*_CLIPPER_ONE)[1]) for ρ in r]
+	return [ fromc(Clipper.execute(c, ρ*_CLIPPER_ONE)) for ρ in r]
 end
 @inline simplify(p::AbstractVector{<:Path{2}}; fill=:nonzero) =
 	fromc(Clipper.union_self(toc(p), _CLIPPER_ENUM.fill[fill]))
@@ -146,8 +148,7 @@ Returns `true` iff p is a direct loop (i.e. if area >= 0).
 """
     point_in_polygon(pt, poly::Path{2})
 
-Returns 1 if point is in the interior, -1 on boundary, and 0 outside the
-given polygon.
+Returns `:inside`, `:on`, or `:outside`.
 
 Polygon is assumed not self-intersecting.
 """
@@ -302,7 +303,7 @@ function identify_polygons(s::PolygonXor)
 	hole = zeros(Int, n)
 	c = 0 # number of connected components
 	for i in 1:n
-		# if this is a hole, then it will have m[i,j] > 0 for some i
+		# If this is a hole, then it will be inside another contour.
 		k = findfirst(m[i,:] .== :inside)
 		if k == nothing
 			index[i] = (c+= 1)

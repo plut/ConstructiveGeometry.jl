@@ -32,7 +32,7 @@ Computes the position of the point at parameter `t` on the curve `b`.
 # recursive definition for de Casteljau's algorithm:
 @inline _interpolate(p::SVector{1}, _) = p[1]
 @inline _interpolate(p::SVector{N,P}, t) where{N,P} =
-	_interpolate(SVector{N-1,Base.return_types(*,(P,typeof(t)))[1]}(
+	_interpolate(SVector{N-1,typeof(t*p[1]+(1-t)*p[1])}(
 		t*p[i+1]+(1-t)*p[i] for i in 1:N-1), t)
 
 """
@@ -46,8 +46,10 @@ Interpolates `b` at all values t ∈ `v`.
 """
     interpolate(b::BezierCurve, n::Integer)
 
-Interpolates as `n` regularly-spaced points (in parameter space).
+Interpolates as `n` regularly-spaced points (in parameter space);
+return the `n+1` samples at coordinates `t=0, 1/n, .., 1`.
 """
-@inline interpolate(b::BezierCurve, n::Integer) = interpolate(b, (0:n)/n)
+interpolate(b::BezierCurve, n::Integer) =
+	(@assert(n > 0); interpolate(b, (0:n)/n))
 
 end

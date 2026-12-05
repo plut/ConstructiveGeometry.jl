@@ -314,3 +314,7 @@ end
 # 
 # #»»
 # end#»»
+include("clipper-offsets.jl")
+include("named-indices.jl")
+include("equivalence.jl")
+
