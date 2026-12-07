@@ -9,6 +9,10 @@ in practice, about 5x faster (even on a 64-bit test machine) than `Int`.
 """
 module EquivalenceStructures
 
+export EquivalenceStructure, equivalence_structure
+export elements, class, classes, equivalent, representative, representatives
+export LevelStructure, connect!, root!
+
 """    uniquenames(list)
 
 Returns a pair `(names, class)`, where `names  = unique(sort(list))`,
@@ -99,8 +103,8 @@ Connects points `i` and `j`, merging components if needed;
 returns the structure.
 """
 function connect!(u::UnionFind, i, j)
-	x = root_compress(u, i)
-	y = root_compress(u, j)
+	x = root_compress!(u, i)
+	y = root_compress!(u, j)
 	(x == y) && return u
 	if u.treesize[x] < u.treesize[y]
 		x, y = y, x
@@ -109,17 +113,25 @@ function connect!(u::UnionFind, i, j)
 	u.treesize[x]+= u.treesize[y]
 	u
 end
+Base.union!(u::UnionFind, i, j) = connect!(u, i, j)
 
+"""    LevelStructure{J,L}(n)
+
+Build a forest of `n` elements with index type `J` and level differences
+of type `L`. For example, `LevelStructure{UInt32,Int64}(n)` keeps
+four-byte parent indices and allows negative differences. The one-type
+constructor uses the same type for both.
+"""
 struct LevelStructure{J,L} <: AbstractUnionFind
 	parent::Vector{J}
 	treesize::Vector{J}
 	level::Vector{L}
-	# TODO: allow more flexibility in the payload type
-  LevelStructure{J, L}(n::Integer) where {J<:Integer, L} = (@assert n ≥ 0;
-    new{J, L}(collect(one(J):J(n)), ones(J, n), zeros(L, n)))
+	LevelStructure{J,L}(n::Integer) where{J<:Integer,L} = (@assert n ≥ 0;
+		new{J,L}(collect(one(J):J(n)), ones(J, n), zeros(L, n)))
 end
 LevelStructure{J}(n::Integer) where {J<:Integer} = LevelStructure{J, J}(n)
 LevelStructure(n::J) where {J<:Integer} = LevelStructure{J, J}(n)
+Base.eltype(::Type{<:LevelStructure{J}}) where{J} = J
 
 """    root_and_level(u, i)
 Pair `(root, level)`, where `root` is the root of i,
@@ -155,8 +167,6 @@ function root!(u::LevelStructure)
 	n = eltype(u.parent)(length(u.parent))
 	@inbounds for i in one(n):n
 		root_and_level(u, i)
-#  		r, l = root_and_level(u, i)
-#  		u.parent[i] = r; u.level[i] = l
 	end
 	# store here the lowest level in each class:
 	best = zeros(eltype(u.parent), n)
@@ -189,11 +199,11 @@ function try_connect!(u::LevelStructure, i1, i2, δ)
 		return d2 - d1 == δ
 	end
 	if u.treesize[r1] < u.treesize[r2]
-		u.parent[r1] = r2; u.treesize[r2]+= u.treesize[r1]
 		u.level[r1] = d2 - d1 - δ
+		u.parent[r1] = r2; u.treesize[r2]+= u.treesize[r1]
 	else
-		u.parent[r2] = r1; u.treesize[r1]+= u.treesize[r2]
 		u.level[r2] = d1 - d2 + δ
+		u.parent[r2] = r1; u.treesize[r1]+= u.treesize[r2]
 	end
 	return true
 end
@@ -206,27 +216,48 @@ function connect!(u::LevelStructure, i1, i2, δ)
 	return u
 end
 
-"""   lowest_representatives(relation, elements)
+# Return the position of the least member for each label.
+function lowest_indices(n, relation, transitive)
+	least = collect(1:n)
+	if transitive
+		for (i, j) in relation
+			a, b = minmax(i, j)
+			least[b] = min(least[b], a)
+		end
+		return least
+	end
+	u = UnionFind(n)
+	for (i, j) in relation
+		connect!(u, i, j)
+	end
+	for i in eachindex(least)
+		r = root_compress!(u, i)
+		u.parent[i] = r
+		least[r] = min(least[r], i)
+	end
+	return map!(r -> least[r], u.parent, u.parent)
+end
+
+"""   lowest_representatives(relation, labels; transitive=false)
 
 Given a unique+sorted vector `labels` and a list of relations
 (as pairs of elements of `labels`), returns the list of
 least member of each class, as a list aligned with `labels`.
+
+By default the pairs generate the equivalence classes by transitive
+closure. Set `transitive=true` when every member is already paired
+with its class minimum (in either order). A single pass then suffices.
+Both modes consume the relation once and retain isolated labels.
 """
-function lowest_representatives(relation, labels)
-	n = length(labels)
-	u = UnionFind(n)
-	for (x, y) in relation
-		i, j = searchsortedfirst.(Ref(labels), (x, y))
-		(i ≤ n && isequal(labels[i], x)) || throw(KeyError(x))
-		(j ≤ n && isequal(labels[j], y)) || throw(KeyError(y))
-		connect!(u, i, j)
+function lowest_representatives(relation, labels; transitive=false)
+	issorted(labels) || throw(ArgumentError("labels must be sorted"))
+	function labelindex(x)
+		i = searchsortedfirst(labels, x)
+		i ≤ length(labels) && isequal(labels[i], x) || throw(KeyError(x))
+		return i
 	end
-	r = representatives(u)
-	firstindex = fill(n+1, n)
-	for (i, c) in pairs(r)
-		firstindex[c] = min(firstindex[c], i)
-	end
-	return labels[firstindex[r]]
+	indices = ((labelindex(x), labelindex(y)) for (x, y) in relation)
+	return labels[lowest_indices(length(labels), indices, transitive)]
 end
 """    EquivalenceStructure
 
@@ -256,6 +287,7 @@ end
 	isnothing(i) && throw(KeyError(x))
 	return s.class_idx[i]
 end
+@inline class_idx(s::EquivalenceStructure, x) = class_index(s, x)
 "Equivalence test for two elements."
 @inline function equivalent(s::EquivalenceStructure, x, y)
 	i, j = index.(Ref(s), (x, y))
@@ -293,13 +325,18 @@ end
 `rel_flat` is a flat list of pairs: r[1] ~ r[2], r[3] ~ r[4] etc.
 (its length must be even, or we throw `ArgumentError`).
 Returns the built `EquivalenceStructure`.
+The flat sequence is consumed once and may be an iterator.
 """
 function equivalence_structure_flat(n::Integer, rel_flat)
-	iseven(length(rel_flat)) ||
-		throw(ArgumentError("Relation must contain pairs: $rel_flat"))
 	u = UnionFind(n)
-	for i in 1:2:length(rel_flat)
-		connect!(u, rel_flat[i], rel_flat[i+1])
+	p = iterate(rel_flat)
+	while !isnothing(p)
+		i, state = p
+		p = iterate(rel_flat, state)
+		isnothing(p) && throw(ArgumentError("Relation must contain pairs"))
+		j, state = p
+		connect!(u, i, j)
+		p = iterate(rel_flat, state)
 	end
 	classes = Vector{Int}[]
 	class_idx = Vector{Int}(undef, n)
@@ -323,26 +360,28 @@ Builds classes on `1:n` from the given `relation`,
 including singleton elements.
 """
 equivalence_structure(n::Integer, relation) =
-	equivalence_structure_flat(n, collect(Iterators.flatten(relation)))
+	equivalence_structure_flat(n, Iterators.flatten(relation))
 """    equivalence_structure(relation)
 Builds classes including only the elements which appear
 anywhere in the relation.
 """
 function equivalence_structure(relation)
-	# FIXME: used to be a `reinterpret` instead:
-	rel_flat = collect(Iterators.flatten(relation))
-	names, idx = uniquenames(collect(rel_flat))
+	names, idx = uniquenames(collect(Iterators.flatten(relation)))
 	eqv = equivalence_structure_flat(length(names), idx)
 	return EquivalenceStructure(names, eqv.class_idx, eqv.class)
 end
 
-"""    lowest_representatives(relation)
+"""    lowest_representatives(relation; transitive=false)
 
 Consumes the `relation`, returns sorted distinct elements
-and, in a matching list, the least class member for each element."""
-function lowest_representatives(relation)
-	eqv = equivalence_structure(relation)
-	return elements(eqv), collect(values(representatives(eqv)))
+and, in a matching list, the least class member for each element.
+The `transitive` keyword has the same meaning as in the two-argument
+method."""
+function lowest_representatives(relation; transitive=false)
+	labels, idx = uniquenames(collect(Iterators.flatten(relation)))
+	iseven(length(idx)) || throw(ArgumentError("Relation must contain pairs"))
+	indices = ((idx[i], idx[i+1]) for i in 1:2:length(idx))
+	return labels, labels[lowest_indices(length(labels), indices, transitive)]
 end
 
 end # module EquivalenceStructures
