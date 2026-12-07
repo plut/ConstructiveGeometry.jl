@@ -20,6 +20,7 @@ function uniquenames(list)
 	perm = sortperm(list)
 	# x: last seen element; y: its index.
 	# TODO: write in-place in `perm`
+	# no, bad idea, following cycles is worse than reallocating
 	x = list[perm[1]]
 	names = push!(similar(list, 0), x)
 	idx = similar(perm)
@@ -55,12 +56,14 @@ end
 """    root_compress!(u, i)
 
 Follows the `parent` links upwards and shortens the path
-by merging consecutive links."""
+by path halving (merging consecutive links).
+
+"""
 function root_compress!(u::AbstractUnionFind, i)
 	while true
 		j = u.parent[i]
 		(i == j) && return j
-		k = u.parent[k]
+		k = u.parent[j]
 		u.parent[i] = k
 		i = k
 	end
@@ -76,6 +79,7 @@ representatives(u::AbstractUnionFind) =
 Incrementally merges equivalence classes, using a forest of parent indices.
 Parametrized by an index type `J`, since `Int32` will probably be faster
 than `Int64` (about 5x faster on a test machine).
+This implements union by size.
 
 [Tarjan (1975)](https://doi.org/10.1145/321879.321884) gives the
 amortized bound for union with path compression.
@@ -95,7 +99,8 @@ Connects points `i` and `j`, merging components if needed;
 returns the structure.
 """
 function connect!(u::UnionFind, i, j)
-	x, y = root.(Ref(u), (i, j))
+	x = root_compress(u, i)
+	y = root_compress(u, j)
 	(x == y) && return u
 	if u.treesize[x] < u.treesize[y]
 		x, y = y, x
@@ -110,10 +115,11 @@ struct LevelStructure{J,L} <: AbstractUnionFind
 	treesize::Vector{J}
 	level::Vector{L}
 	# TODO: allow more flexibility in the payload type
-	LevelStructure(n::J) where{J<:Integer} = (@assert n ≥ 0;
-		new{J,J}(collect(one(J):n), ones(J, n), zeros(J, n)))
+  LevelStructure{J, L}(n::Integer) where {J<:Integer, L} = (@assert n ≥ 0;
+    new{J, L}(collect(one(J):J(n)), ones(J, n), zeros(L, n)))
 end
-#  Base.eltype(u::LevelStructure) = eltype(u.level)
+LevelStructure{J}(n::Integer) where {J<:Integer} = LevelStructure{J, J}(n)
+LevelStructure(n::J) where {J<:Integer} = LevelStructure{J, J}(n)
 
 """    root_and_level(u, i)
 Pair `(root, level)`, where `root` is the root of i,
@@ -138,6 +144,8 @@ function root_and_level(u::LevelStructure, i)
 	return (r, d)
 end
 
+root_compress!(u::LevelStructure, i) = first(root_and_level(u, i))
+
 """   root!(u::LevelStructure)
 
 Puts the level structure in standard form: each entry now has as its parent
@@ -145,12 +153,13 @@ the first, lowest-level entry in the equivalence class. Returns `u`.
 """
 function root!(u::LevelStructure)
 	n = eltype(u.parent)(length(u.parent))
-	for i in one(n):n
-		r, l = root_and_level(u, i)
-		u.parent[i] = r; u.level[i] = l
+	@inbounds for i in one(n):n
+		root_and_level(u, i)
+#  		r, l = root_and_level(u, i)
+#  		u.parent[i] = r; u.level[i] = l
 	end
 	# store here the lowest level in each class:
-	best = zeros(eltype(u.level), n)
+	best = zeros(eltype(u.parent), n)
 	for i in one(n):n
 		r = u.parent[i]
 		j = best[r]
