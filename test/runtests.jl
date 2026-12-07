@@ -23,6 +23,23 @@ r4 = [4,4] + G.square(1,1)
 @test nva(mainmesh(setdiff(r1,r2))) == ([4], 1)
 @test nva(mainmesh(setdiff(r3,r1))) == ([6], 7)
 end#»»
+@testset "Triangulate a polygon with a hole" begin
+	outer = [SA[0.,0.], SA[4.,0.], SA[4.,4.], SA[0.,4.]]
+	hole = [SA[1.,1.], SA[2.,1.], SA[2.,2.], SA[1.,2.]]
+	for inner in (hole, reverse(hole)), paths in ([inner, outer], [outer, inner])
+		poly = G.Shapes.PolygonXor(paths)
+		v = G.Shapes.vertices(poly)
+		faces = G.Shapes.triangulate(poly)
+		@test length(faces) == 8
+		@test sum(abs(cross(v[j]-v[i], v[k]-v[i])) for (i,j,k) in faces) == 30
+	end
+	@test_throws AssertionError G.Shapes.point_in_polygon(hole[1:2])
+	# Clipper's fixed grid rounds this hole to one point.
+	tiny = [SA[1.,1.] + 2.0^-20 * p for p in hole]
+	seed = G.Shapes.interior_point(tiny)
+	@test all(first(tiny) .< seed) && all(seed .< tiny[3])
+end
+
 # @testset "Extrusion" begin #««1
 # # using ConstructiveGeometry: nvertices, nfaces
 # # C = vertices(circle(3.),(precision=.01,accuracy=1,symmetry=1))
@@ -314,6 +331,8 @@ end
 # 
 # #»»
 # end#»»
+
+include("slice-contours.jl")
 
 include("clipper-offsets.jl")
 

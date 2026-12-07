@@ -13,7 +13,7 @@ The first six rows form the main implementation sequence.
 
 | Branch | Base | What to review |
 | --- | --- | --- |
-| `master` | `new` | The closed-path Minkowski call, typed named indices, equivalence operations and review guide. The Clipper and Bézier APIs come from `new`. |
+| `master` | `new` | The closed-path Minkowski call, hole triangulation, typed named indices, equivalence operations and review guide. The Clipper and Bézier APIs come from `new`. |
 | `kernels` | `master` | Typed indices and equivalences, planar predicates and spatial indexing, segment graphs and sweep ordering, triangle contacts and triangulation, truth tables and operator composition. Each group has a separate commit. |
 | `native-booleans` | `kernels` | Projection and hulls, then corner-table connectivity, then surface refinement, winding classification and mesh inspection. The last commit adds planar regions, arrangement-based Booleans and fixed-coordinate adapters. |
 | `voronoi-sweeps` | `native-booleans` | Point and segment sites, topology, tripoints and offset chains first. Profile extrusion and distance roofs build on that diagram in the next commit. |
@@ -21,7 +21,7 @@ The first six rows form the main implementation sequence.
 | `drawings-io` | `modeling` | Visibility queries and printability, dimensioned drawings, mesh readers and writers, optional FileIO dispatch, then symbolic OpenSCAD export and the integrated test runner. |
 | `fonts` | `drawings-io` | Optional FreeType extension, glyph contour conversion, example and tests including SVG and OpenSCAD export. |
 | `libigl` | `drawings-io` | Optional libigl implementation, backend comparisons, moving-solid sweeps, volume offsets and decimation. |
-| `viewers` | `drawings-io` | Makie and MeshCat viewers with selection, annotations and printability overlays. The second commit adds the image-rendering companion package. |
+| `viewers` | `drawings-io` | Makie and MeshCat viewers with selection, annotations and printability overlays. The second commit adds the image-rendering companion package. The GLMakie preview draws Booleans of two affine cuboids. |
 | `integration` | `viewers`, `fonts`, `libigl` | Merge point for all three optional branches. Select this tip for all runtime features. |
 | `manual` | `integration` | User manual, engineering review, figures, examples, changelog and survey. The Documenter build and TeX review sources are here. |
 | `geometrybasics` | `master` | Use GeometryBasics points, triangle faces and indexed meshes with the existing libigl backend and Makie plots. This branch can be adopted independently of the numerical kernels. |
@@ -59,6 +59,11 @@ The optional branches carry separate tests for their dependencies, such
 as `test/font_outlines.jl`, `test/libigl.jl` and `test/makie.jl`.
 The upstream test driver is preserved as `test/upstream-runtests.jl`
 after the modeling transition.
+
+Pull requests run the package tests and build the documentation on Julia
+1.12. On `viewers` and its descendants a separate job writes and reloads
+an STL, renders the same part with GLMakie and checks the embedded preview.
+Its optional dependencies live in `test/viewer/Project.toml`.
 
 The numerical and modeling sources come from the supplied `codex/`
 snapshot. The review history includes original inputs and illustration

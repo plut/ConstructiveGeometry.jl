@@ -1,0 +1,26 @@
+name: Package tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Julia 1.12 / Pkg.test
+    runs-on: ubuntu-latest
+    env:
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+      JULIA_GLFW_PLATFORM: 'null'
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+        with:
+          delete-old-caches: 'false'
+      - name: Test the package
+        run: julia --color=yes --project=. -e 'using Pkg; Pkg.test()'

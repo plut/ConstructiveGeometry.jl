@@ -3,9 +3,12 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import Makie
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 # [`ConstructiveGeometry.jl`](https://github.com/plut/ConstructiveGeometry.jl) Documentation
 
@@ -14,7 +17,7 @@ For example, this is the Julia code used to draw the logo of this
 page:
 ```julia
 using ConstructiveGeometry
-using CairoMakie
+import CairoMakie
 using Colors
 
 hexagon = polygon([[cospi(t/3),sinpi(t/3)] for t in 0:5])
@@ -25,7 +28,7 @@ bolt = linear_extrude(5)*(8*hexagon) ∪ cylinder(15,4) ∪
 
 m = union(c1*bolt, [20,0,0]+c2*bolt, [10,17,0]+c3*bolt)
 
-save("logo.png", Makie.plot(m))
+CairoMakie.save("logo.png", CairoMakie.plot(m))
 ```
 
 # Overview

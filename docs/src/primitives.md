@@ -4,9 +4,12 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import Makie
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 
 `ConstructiveGeometry.jl` supports two basic families of objects:
@@ -17,7 +20,7 @@ two-dimensional shapes and three-dimensional volumes.
 ```@docs
 square
 ```
-```@repl 0
+```@example 0
 s = square(20,15);
 png("square", s); # hide
 ```
@@ -29,7 +32,7 @@ png("square", s); # hide
 ```@docs
 circle
 ```
-```@repl 0
+```@example 0
 s = circle(20);
 png("circle", s); # hide
 ```
@@ -45,7 +48,7 @@ see [Number of vertices of circles](@ref circle_vertices).
 ```@docs
 stroke
 ```
-```@repl 0
+```@example 0
 s = stroke([[0,0], [100,0],[100,100],[50,150],[0,100]],10);
 s1 = [120,0]+ stroke([[0,0], [100,0],[100,100],[50,150],[0,100]],10;ends=:loop,join=:square);
 png("stroke", s ∪ s1); # hide
@@ -55,7 +58,7 @@ png("stroke", s ∪ s1); # hide
 ```@docs
 polygon
 ```
-```@repl 0
+```@example 0
 s = polygon([[0,0], [100,0],[100,100],[50,150],[0,100]]);
 png("polygon", s); # hide
 ```
@@ -67,7 +70,7 @@ png("polygon", s); # hide
 ```@docs
 cube
 ```
-```@repl 0
+```@example 0
 s = cube(10,20,30);
 png("cube", s); # hide
 ```
@@ -77,7 +80,7 @@ png("cube", s); # hide
 ```@docs
 cone
 ```
-```@repl 0
+```@example 0
 s = cone(50,10);
 png("cone", s); # hide
 ```
@@ -87,7 +90,7 @@ png("cone", s); # hide
 ```@docs
 cylinder
 ```
-```@repl 0
+```@example 0
 s = cylinder(50,10);
 png("cylinder", s); # hide
 ```
@@ -97,7 +100,7 @@ png("cylinder", s); # hide
 ```@docs
 sphere
 ```
-```@repl 0
+```@example 0
 s = sphere(50);
 png("sphere", s); # hide
 ```
@@ -114,7 +117,7 @@ TODO: allow various other models of spheres (icosphere, etc.).
 ```@docs
 surface(::Any,::Any)
 ```
-```@repl 0
+```@example 0
 s = surface([[0,0,0],[10,0,0],[10,10,0],[0,10,0],[5,5,2]],
   [(1,2,5),(2,3,5),(3,4,5),(4,1,5),(4,3,2,1)]);
 png("surface",s); # hide

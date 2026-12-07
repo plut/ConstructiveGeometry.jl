@@ -4,9 +4,12 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import Makie
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 In the text terminal, objects are displayed as a CSG tree.
 To view them graphically, load a `Makie` back-end (e.g. `use GLMakie`)
@@ -53,7 +56,7 @@ set_parameters(atol=1)*
 circle(2)
 ```
 
-```@repl 0
+```@example 0
 s = union(set_parameters(atol=1,symmetry=1)*circle(1),
 [2,0]+set_parameters(atol=1,symmetry=8)*circle(1),
 [4,0]+set_parameters(atol=1e-3)*circle(1));
@@ -118,7 +121,7 @@ By default, circles are meshed as regular polygons
 *inscribed* in the circle.
 They can also be meshed as regular polygons *circumscribed* to that
 circle, by passing the `circumscribed=true` parameter:
-```@repl 0
+```@example 0
 s = circle(1,circumscribed=true)\circle(1);
 png("circumscribed",s); # hide
 ```

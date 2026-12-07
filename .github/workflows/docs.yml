@@ -1,24 +1,32 @@
 name: Documentation
-
 on:
   push:
-    branches:
-      - master
-    tags: '*'
+    branches: [master]
+    tags: ['*']
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Julia 1.12 / Documenter
     runs-on: ubuntu-latest
+    env:
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+      JULIA_GLFW_PLATFORM: 'null'
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
-      - uses: actions/checkout@v2
-      - uses: julia-actions/setup-julia@latest
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
         with:
-          version: '1.6'
-      - name: Install dependencies
-        run: julia --project=docs/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-      - name: Build and deploy
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token
-          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }} # For authentication with SSH deploy key
-        run: julia --project=docs/ docs/make.jl
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+        with:
+          delete-old-caches: 'false'
+      - name: Instantiate the docs with this checkout
+        run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+      - name: Build the documentation
+        run: julia --color=yes --project=docs docs/make.jl

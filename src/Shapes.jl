@@ -426,26 +426,26 @@ end#»»
 
 # Triangulation and reconstruction from triangle««1
 """
-    point_in_polygon(poly; orientation=orientation(poly))
-Returns one point in the given `poly` (given as a list of points).
-"""
-function point_in_polygon(poly; orientation=orientation(poly))#««
-	@assert length(poly) ≥ 3
-	a,b,c = poly # first three points
-	ac = c-a
-	# compute min (squared) distance from b to other sides of the polygon:
-	q = poly[end]; qa = a-q
-	h2 = cross(qa,(a-b))^2 / dot(qa,qa)
-	for i in 3:length(poly)-1
-		p = poly[i]; q = poly[i+1]; pq = q-p
-		h2 = min(h2, cross(pq, (p-b))^2 / dot(pq, pq))
-	end
+    interior_point(poly)
 
-	# vector pointing inside the polygon:
-	v = SA[-ac[2], ac[1]]
-	t = √(h2/4/dot(ac,ac))
-	return orientation ? b + t*v : b - t*v
-end#»»
+Return an interior point of a simple polygon. The centroid of an interior
+triangle provides a hole seed for either winding, including concave loops.
+"""
+function interior_point(poly)
+	@assert length(poly) ≥ 3
+	for (i,j,k) in triangulate(poly)
+		a,b,c = (SVector{2,Float64}(poly[h]) for h in (i,j,k))
+		p = a + (b-a)/3 + (c-a)/3
+		# Check the rounded centroid in its triangle at the input precision.
+		s = (cross(b-a,p-a), cross(c-b,p-b), cross(a-c,p-c))
+		(minimum(s) > 0 || maximum(s) < 0) && return p
+	end
+	throw(ArgumentError("no representable interior point for polygon"))
+end
+
+"""Legacy spelling for `interior_point(poly)`. Either winding is accepted."""
+@inline point_in_polygon(poly; orientation=nothing) = interior_point(poly)
+
 # triangulates a simple loop
 function triangulate(v::AbstractVector{<:SVector{2,<:Real}})
 	triangles = LibTriangle.triangulation(v, [],
@@ -468,8 +468,8 @@ function triangulate(m::PolygonXor)#««
 		k > 0 || continue
 		# l is outer loop, h is list of holes
 		h = filter((@closure j->id[j] == -k), eachindex(id))
-		holes = [ point_in_polygon(p; orientation=false) for p in paths(m)[h] ]
-		push!(h, k)
+		holes = [interior_point(p) for p in paths(m)[h]]
+		push!(h, l) # source contour index, independent of the component number
 		plist = paths(m)[h]
 		edges = Vector{NTuple{2,Int}}(undef, sum(length.(plist)))
 		c = 0
@@ -500,7 +500,7 @@ end
 
 # this is used by 3d->2d slicing:
 function glue_segments(points::AbstractVector, segments)
-	n = maximum(x[2] for x in segments)
+	n = length(points)
 	# compute the set of all edges
 	edges = [ SortedSet{eltype(eltype(segments))}() for _ in 1:n ]
 	for (a, b) in segments
@@ -511,17 +511,19 @@ function glue_segments(points::AbstractVector, segments)
 	loops = Vector{eltype(points)}[]
 	for (a0, e) in pairs(edges)
 		isempty(e) && continue
-		a = a0; l = [a]
+		a = a0; path = [points[a]]
 		while !isempty(e)
 			b = first(e)
 			delete!(edges[a], b)
 			delete!(edges[b], a)
-			(b == a0) && (length(l) > 1) && break
-			push!(l, b)
+			b == a0 && break
+			# Adjacent mesh edges can round to the same plane intersection.
+			points[b] != last(path) && push!(path, points[b])
 			e = edges[b]
 			a = b
 		end
-		push!(loops, points[l])
+		length(path) > 1 && last(path) == first(path) && pop!(path)
+		length(path) >= 3 && push!(loops, path)
 	end
 	return PolygonXor{eltype(eltype(points))}(loops)
 end
