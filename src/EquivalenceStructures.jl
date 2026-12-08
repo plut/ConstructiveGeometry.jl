@@ -151,16 +151,16 @@ root_compress!(u::LevelStructure, i) = first(root_and_level(u, i))
 Puts the level structure in standard form: each entry now has as its parent
 the first, lowest-level entry in the equivalence class. Returns `u`.
 """
-function root!(u::LevelStructure)
-	n = eltype(u.parent)(length(u.parent))
-	@inbounds for i in one(n):n
+function root!(u::LevelStructure{J}) where{J}
+	n = J(length(u.parent))
+	@inbounds for i in one(J):n
 		root_and_level(u, i)
 #  		r, l = root_and_level(u, i)
 #  		u.parent[i] = r; u.level[i] = l
 	end
 	# store here the lowest level in each class:
-	best = zeros(eltype(u.parent), n)
-	for i in one(n):n
+	best = zeros(J, n)
+	@inbounds for i in one(J):n
 		r = u.parent[i]
 		j = best[r]
 		if iszero(j) || u.level[i] < u.level[j]
@@ -168,14 +168,21 @@ function root!(u::LevelStructure)
 		end
 	end
 	# save the base level for each class, before updating
-	base = [ iszero(i) ? zero(eltype(u.level)) : u.level[i] for i in best]
-	fill!(u.treesize, zero(eltype(u.treesize)))
-	for i in one(n):n
+#  	base = [ iszero(i) ? zero(eltype(u.level)) : u.level[i] for i in best]
+	fill!(u.treesize, zero(J))
+	@inbounds for i in one(J):n
 		r = u.parent[i]
 		p = best[r]
 		u.parent[i] = p
-		u.level[i]-= base[r]
-		u.treesize[p]+= 1
+		u.treesize[p]+= one(J)
+		if i ≠ p
+			u.level[i]-= u.level[p]
+		end
+	end
+	@inbounds for p in best
+		if !iszero(p)
+			u.level[p] = zero(eltype(u.level))
+		end
 	end
 	u
 end
