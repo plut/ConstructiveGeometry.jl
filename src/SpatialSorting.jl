@@ -51,7 +51,23 @@ end
 	a.min[i] ≤ a.max[i] && b.min[i] ≤ b.max[i] &&
 	a.min[i] ≤ b.max[i] && b.min[i] ≤ a.max[i]
 end
+@inline Base.issubset(a::Box, b::Box) = isempty(a) ||
+	(all(min(a) .≥ min(b)) && all(max(a) .≤ max(b)))
 
+"""    bounding_box(points)
+"""
+function bounding_box(points)
+	P = eltype(points)
+	if isempty(points)
+		return Box(zero(P) .+ one(eltype(P)), zero(P))
+	end
+	lo = hi = @inbounds first(points)
+	@inbounds for p in Iterators.drop(points, 1)
+		lo = min.(lo, p)
+		hi = max.(hi, p)
+	end
+	return Box(lo, hi)
+end
 # faster `argmax`.
 @inline _argmax_fast(v) = argmax(v)
 @inline _argmax_fast(v::StaticVector{2}) = v[1] < v[2] ? 2 : 1

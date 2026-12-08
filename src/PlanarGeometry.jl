@@ -3,6 +3,7 @@
 Basic shared functions of planar geometry.
 """
 module PlanarGeometry
+using ..SpatialSorting
 using StaticArrays
 using FixedPointNumbers
 
@@ -13,7 +14,8 @@ Computes the area, widening the type if needed (for `Fixed`)."""
 	W = widen(T)
 	reinterpret(Fixed{W,M+N}, W(reinterpret(T, x)) * W(reinterpret(T, y)))
 end
-wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
+@inline wide_mul(x::T, y::T) where{T<:Integer} = widen(x) * widen(y)
+@inline wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
 
 "det2([T,] u, v): two-dimensional determinant of vectors u, v"
 @inline det2(u, v) = wide_mul(u[1],v[2]) - wide_mul(u[2], v[1])
@@ -26,7 +28,7 @@ wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
 #  		convert.(T, (c[1], c[2])))
 
 "wide_cross(u, v): cross-product, with wide_mul output type."
-@inline wide_cross(u::StaticVector{3}, v::StaticVector{3}) = SVector(
+@inline wide_cross(u, v) = SVector(
 	wide_mul(u[2], v[3]) - wide_mul(u[3], v[2]),
 	wide_mul(u[3], v[1]) - wide_mul(u[1], v[3]),
 	wide_mul(u[1], v[2]) - wide_mul(u[2], v[1]))
@@ -77,9 +79,9 @@ Determinant of the triangle (abc); > 0 for counterclockwise,
 rounded to 0 when smaller than 8*machine-ε.
 
 """
-@inline function orient2(a::SVector{2}, b::SVector{2}, c::SVector{2})
-	u = b - a
-	v = c - a
+@inline function orient2(a, b, c)
+	u = (b[1]-a[1], b[2]-a[2])
+	v = (c[1]-a[1], c[2]-a[2])
 	p = wide_mul(u[1], v[2])
 	q = wide_mul(u[2], v[1])
 	orient_snap(p-q, p, q)
@@ -91,7 +93,7 @@ Computes **twice** the signed area inside a polygon.
 function signed_area(polygon)
 	length(polygon) < 3 && return zero(eltype(eltype(polygon)))
 	a = first(polygon)
-	vectors = (b - a for b in Iterators.drop(polygon, 1))
+	vectors = (b .- a for b in Iterators.drop(polygon, 1))
 	sum(det2(u, v) for (u, v) in zip(vectors, Iterators.drop(vectors, 1)))
 end
 """    point_in_loop(point, loop)
@@ -130,7 +132,7 @@ function loop_hierarchy(::Type{J}, paths) where{J<:Integer}
 	n = J(length(paths))
 	parent = zeros(J, n)
 	areas = abs.(signed_area.(paths))
-	boxes = bounding_box.(paths) # FIXME: use SpatialSorting
+	boxes = SpatialSorting.bounding_box.(paths) # FIXME: use SpatialSorting
 	T = eltype(areas)
 	for i in one(J):n
 		isempty(paths[i]) && continue
@@ -243,11 +245,11 @@ which starts at the first point.
 """
 function face_normal_approx(points)
 	base = first(points)
-	diffs = (p - base for p in points)
+	diffs = (p .- base for p in points)
 	u = argmax(wide_norm, diffs)
 	# we should take a L² norm, but this would require *another* widening.
 	# Instead we use a L¹ norm:
-	n = argmax(sum ∘ abs, (wide_cross(u, v) for v in diffs))
+	n = argmax(w->sum(abs.(w)), (wide_cross(u, v) for v in diffs))
 	return n
 end
 
@@ -278,10 +280,10 @@ function triangulate_convex_face(points; direction=nothing)
 	faces = NTuple{3, Int}[]
 	(length(points) < 3) && return faces
 	dir = something(direction, face_normal_approx(points))
-	iszero(dir) && return faces
+	all(iszero, dir) && return faces
 
 	i, j = main_proj_coordinates(dir)
-	hull = convex_hull_list(SA[p[i], p[j]] for p in points)
+	hull = convex_hull_list([SA[p[i], p[j]] for p in points])
 
 	append!(faces, (hull[1], hull[k], hull[k+1]) for k in 2:length(hull)-1)
 	return faces # a no-op but more readable
