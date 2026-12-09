@@ -1,37 +1,46 @@
 """    ImplicitTreaps
 
-Sorted sets, with variable comparator function.
-The caller maintains the order.
 """
 module ImplicitTreaps
 using Random
 using Accessors
 
-struct TreapNode{T,J<:Integer,P<:Unsigned}
-	value::T
+export ImplicitTreap
+
+struct TreapNode{J<:Integer,P<:Unsigned}
 	left::J
 	right::J
 	size::J # size of subtree below this node, including self
 	priority::P
 end
 
-@inline TreapNode{T,J,P}(value, priority::P) where{T,J<:Integer,P<:Unsigned} =
-	TreapNode{T,J,P}(T(value), zero(J), zero(J), one(J), priority)
-@inline TreapNode{T,J}(value, priority) where{T,J<:Integer} =
-	TreapNode{T,J,typeof(priority)}(value, priority)
+@inline TreapNode{J,P}(priority::P) where{J<:Integer,P<:Unsigned} =
+	TreapNode{J,P}(zero(J), zero(J), one(J), priority)
+@inline TreapNode{J}(priority) where{J<:Integer} =
+	TreapNode{J,typeof(priority)}(priority)
 
 """    ImplicitTreap{T,J,P,R}
 
 Implicit treap storing values of type `T`, indexed by integers of type `J`,
 with priority of type `P` and RNG of type `R`.
 
-Supports:
- - indexing, edition: O(log n);
- - splicing r -> s items: O(r + s + log n)
- - iteration: O(n).
+ImplicitTreaps, or randomized binary search trees, are self-balancing
+binary search trees, supporting the following operations:
+
+| operation | meaning | complexity |
+| --- | --- | --- |
+| `getindex`, `setindex!` | (vector operations) | `O(log n)` |
+| `for v in tree` | (iteration) | `O(n)` |
+| `insert!(tree, i, value)` | inserts one value | `O(log n)` |
+| `deleteat!(tree, i)` | deletes one value | `O(log n)` |
+| `deleteat!(tree, range)` | deletes one consecutive range | `O(r+log n)`|
+| `search_range(tree, cmp)` | comparator-based search | `O(log n)` |
+| `splice!(tree, range, repl)` | replaces with subtree | `O(r+s+log n)`|
+
 """
 mutable struct ImplicitTreap{T,J<:Integer,P<:Unsigned,R<:AbstractRNG} <: AbstractVector{T}
-	nodes::Vector{TreapNode{T,J,P}}
+	values::Vector{T}
+	nodes::Vector{TreapNode{J,P}}
 	free::Vector{J} # stack of recycled indices, available for reuse
 	root::J
 	rng::R
@@ -40,9 +49,11 @@ end
 @inline indextype(::ImplicitTreap{T,J}) where{T,J} = J
 @inline nodetype(t::ImplicitTreap) = eltype(t.nodes)
 @inline ImplicitTreap{T,J}(; rng::AbstractRNG=Xoshiro(0)) where{T,J<:Integer}=
-	ImplicitTreap{T,J,unsigned(J),typeof(rng)}(TreapNode{T,J,unsigned(J)}[],
-		J[], zero(J), rng, sizehint!(J[], 64))
+	ImplicitTreap{T,J,unsigned(J),typeof(rng)}(T[],
+		TreapNode{J,unsigned(J)}[], J[], zero(J), rng, sizehint!(J[], 64))
 @inline ImplicitTreap{T}(; kw...) where{T} = ImplicitTreap{T,Int32}(; kw...)
+@inline ImplicitTreap(values; kw...) =
+	ImplicitTreap{eltype(values)}(values; kw...)
 
 @inline subtreesize(t::ImplicitTreap, i) =
 	iszero(i) ? zero(indextype(t)) : @inbounds t.nodes[i].size
@@ -72,12 +83,10 @@ function node_at(t::ImplicitTreap, k)
 end
 
 @inline Base.getindex(t::ImplicitTreap, i::Int) =
-	@inbounds t.nodes[node_at(t, i)].value
+	@inbounds t.values[node_at(t, i)]
 @inline function Base.setindex!(t::ImplicitTreap, x, i::Int)
 	j = node_at(t, i)
-	@inbounds begin
-		@reset t.nodes[j].value = eltype(t)(x)
-	end
+	@inbounds t.values[j] = eltype(t)(x)
 	return x
 end
 
@@ -93,19 +102,21 @@ end
 function Base.iterate(t::ImplicitTreap, ::Nothing)
 	isempty(t.stack) && return nothing
 	@inbounds begin
-		n = t.nodes[pop!(t.stack)]
+		i = pop!(t.stack)
+		n = t.nodes[i]
 		r = n.right
 		while !iszero(r)
-			push!(stack, r)
-			r = t.nodes[r].right
+			push!(t.stack, r)
+			r = t.nodes[r].left
 		end
-		return (n.value, nothing)
+		return (t.values[i], nothing)
 	end
 end
 @inline function Base.empty!(t::ImplicitTreap)
 	empty!(t.nodes)
 	empty!(t.free)
 	empty!(t.stack)
+	empty!(t.values)
 	t.root = zero(indextype(t))
 	return t
 end
@@ -135,15 +146,17 @@ end
 
 Creates a node; does not link it to the tree."""
 function alloc_node!(t::ImplicitTreap, value)
-	node = nodetype(t)(value, rand(t))
+	node = nodetype(t)(rand(t))
 	if !isempty(t.free)
 		i = pop!(t.free)
 		@inbounds t.nodes[i] = node
+		@inbounds t.values[i] = value
 		return i
 	end
 	# we will never ever have 2^31 nodes — this would melt the computer
 	# @assert(length(t.nodes) < typemax(J))
 	push!(t.nodes, node)
+	push!(t.values, value)
 	return indextype(t)(length(t.nodes))
 end
 
@@ -309,10 +322,9 @@ Base.popfirst!(t::ImplicitTreap) = (v = t[1]; deleteat!(t, 1); v)
 Given a monotone test function `cmp` on the elements of `t`,
 returns the continous range of indices on which `cmp` is zero.
 
-If no element matches, returns an empty insertion range `pos:(pos - 1)` where
-`pos` is the 1-based rank where matching elements would be inserted.
-
-FIXME: is this searchsorted?
+If no element matches, returns an empty insertion range `pos:(pos - 1)`,
+where `pos` is the 1-based rank where matching elements would be inserted.
+(This is the same return value as `Base.searchsorted`).
 """
 function search_range(t::ImplicitTreap, cmp)
   # Lower bound: first index where cmp(t[idx]) ≥ 0
@@ -320,8 +332,8 @@ function search_range(t::ImplicitTreap, cmp)
   i = t.root
   @inbounds while !iszero(i)
     n = t.nodes[i]
-    lsize = Int(subtreesize(t, n.left))
-    if cmp(n.value) < 0
+    if cmp(t.values[i]) < 0
+			lsize = Int(subtreesize(t, n.left))
       lo += lsize + 1
       i = n.right
     else
@@ -334,8 +346,8 @@ function search_range(t::ImplicitTreap, cmp)
   i = t.root
   @inbounds while !iszero(i)
     n = t.nodes[i]
-    lsize = Int(subtreesize(t, n.left))
-    if cmp(n.value) ≤ 0
+    if cmp(t.values[i]) ≤ 0
+			lsize = Int(subtreesize(t, n.left))
       hi += lsize + 1
       i = n.right
     else
