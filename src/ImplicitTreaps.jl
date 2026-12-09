@@ -1,17 +1,17 @@
-# TODO: iterative recount!, split!, merge!. 
 """    ImplicitTreaps
 
 Sorted sets, with variable comparator function.
 The caller maintains the order.
 """
 module ImplicitTreaps
+using Random
 using Accessors
 
 struct TreapNode{T,J<:Integer,P<:Unsigned}
 	value::T
 	left::J
 	right::J
-	size::J # count of leaves below this node
+	size::J # size of subtree below this node, including self
 	priority::P
 end
 
@@ -27,7 +27,7 @@ with priority of type `P` and RNG of type `R`.
 
 Supports:
  - indexing, edition: O(log n);
- - splicing r -> k items: O(log n + r + k log(k+1));
+ - splicing r -> s items: O(r + s + log n)
  - iteration: O(n).
 """
 mutable struct ImplicitTreap{T,J<:Integer,P<:Unsigned,R<:AbstractRNG} <: AbstractVector{T}
@@ -35,24 +35,26 @@ mutable struct ImplicitTreap{T,J<:Integer,P<:Unsigned,R<:AbstractRNG} <: Abstrac
 	free::Vector{J} # stack of recycled indices, available for reuse
 	root::J
 	rng::R
+	stack::Vector{J} # used for tree-traversal algorithms, not long-term
 end
 @inline indextype(::ImplicitTreap{T,J}) where{T,J} = J
 @inline nodetype(t::ImplicitTreap) = eltype(t.nodes)
-@inline ImplicitTreap{T,J}(; rng::AbstractRNG=Xoshiro(0)) where{T,J<:Integer} =
+@inline ImplicitTreap{T,J}(; rng::AbstractRNG=Xoshiro(0)) where{T,J<:Integer}=
 	ImplicitTreap{T,J,unsigned(J),typeof(rng)}(TreapNode{T,J,unsigned(J)}[],
-		J[], zero(J), rng)
+		J[], zero(J), rng, sizehint!(J[], 64))
 @inline ImplicitTreap{T}(; kw...) where{T} = ImplicitTreap{T,Int32}(; kw...)
 
 @inline subtreesize(t::ImplicitTreap, i) =
 	iszero(i) ? zero(indextype(t)) : @inbounds t.nodes[i].size
 @inline Base.rand(t::ImplicitTreap{T,J,P}) where{T,J,P} = rand(t.rng, P)
 Base.size(t::ImplicitTreap) = (Int(subtreesize(t, t.root)),)
+Base.IndexStyle(::Type{<:ImplicitTreap}) = IndexLinear()
 
 """    node_at(t, k)
 Node index at rank `k`."""
 function node_at(t::ImplicitTreap, k)
 	@boundscheck checkbounds(t, k)
-	rem = indextpe(t)(k)
+	rem = indextype(t)(k)
 	i = t.root
 	@inbounds while !iszero(i)
 		n = t.nodes[i]
@@ -71,72 +73,62 @@ end
 
 @inline Base.getindex(t::ImplicitTreap, i::Int) =
 	@inbounds t.nodes[node_at(t, i)].value
-@inline function Base.setindex!(t::ImplicitTreap, i::Int, x)
+@inline function Base.setindex!(t::ImplicitTreap, x, i::Int)
 	j = node_at(t, i)
 	@inbounds begin
-		n = t.nodes[j]
-		@reset n.value = x
-		t.nodes[j] = n
+		@reset t.nodes[j].value = eltype(t)(x)
 	end
 	return x
+end
+
+function Base.iterate(t::ImplicitTreap)
+	empty!(t.stack)
+	i = t.root
+	@inbounds while !iszero(i)
+		push!(t.stack, i)
+		i = t.nodes[i].left
+	end
+	return iterate(t, nothing)
+end
+function Base.iterate(t::ImplicitTreap, ::Nothing)
+	isempty(t.stack) && return nothing
+	@inbounds begin
+		n = t.nodes[pop!(t.stack)]
+		r = n.right
+		while !iszero(r)
+			push!(stack, r)
+			r = t.nodes[r].right
+		end
+		return (n.value, nothing)
+	end
 end
 @inline function Base.empty!(t::ImplicitTreap)
 	empty!(t.nodes)
 	empty!(t.free)
+	empty!(t.stack)
 	t.root = zero(indextype(t))
 	return t
 end
 
 @inline function recount!(t::ImplicitTreap, i)
+	J = indextype(t)
 	@inbounds begin
 		n = t.nodes[i]
-		# FIXME: recursion
-		s = one(eltype(t.free)) + subtreesize(t, n.left) + subtreesize(t, n.right)
-		# FIXME: eliminate one step?
-		@reset n.size = s
-		t.nodes[i] = n
+		@reset t.nodes[i].size =
+			one(J) + subtreesize(t, n.left) + subtreesize(t, n.right)
 	end
-	return i # FIXME: s?
+	return J(i)
 end
 
-"""    split!(t, i, k)
-
-Splits the subtree rooted at `i` into two subtrees, with the left one
-having weight `k`."""
-function split!(t::ImplicitTreap, i, k)
-	iszero(i) && return (i, i)
-	@inbounds begin
-		n = t.nodes[i]
-		lsize = subtreesize(t, n.left)
-		if k ≤ lsize
-			a, b = split!(t, n.left, k) # FIXME: recursion!
-			@reset n.left = b; t.nodes[i] = n
-			return (a, recount!(t, i))
-		else
-			a, b = split!(t, n.right, k - lsize - one(lsize)) # FIXME here also
-			@reset n.right = a; t.nodes[i] = n
-			return (recount!(t, i), b)
-		end
-	end
+"Sets i.left = child, returns i."
+@inline function setleft!(t::ImplicitTreap, i, child)
+	@inbounds @reset t.nodes[i].left = child
+	return recount!(t, i)
 end
-
-"Merge subtrees `a` and `b` (all items in `a` precede `b`),
-preserving max-heap priority."
-function merge!(t::ImplicitTreap, a, b)
-  iszero(a) && return b
-  iszero(b) && return a
-  @inbounds begin
-    na = t.nodes[a]
-    nb = t.nodes[b]
-    if na.priority > nb.priority || (na.priority == nb.priority && a > b)
-			# FIXME: recursion!
-      @reset na.right = merge!(t, na.right, b); t.nodes[a] = na
-      return recount!(t, a)
-    else
-      @reset nb.left = merge!(t, a, nb.left); t.nodes[b] = nb
-      return recount!(t, b)
-    end
-  end
+"Sets i.right = child, returns i."
+@inline function setright!(t::ImplicitTreap, i, child)
+	@inbounds @reset t.nodes[i].right = child
+	return recount!(t, i)
 end
 
 """    alloc_node!(t, v)
@@ -147,6 +139,7 @@ function alloc_node!(t::ImplicitTreap, value)
 	if !isempty(t.free)
 		i = pop!(t.free)
 		@inbounds t.nodes[i] = node
+		return i
 	end
 	# we will never ever have 2^31 nodes — this would melt the computer
 	# @assert(length(t.nodes) < typemax(J))
@@ -162,7 +155,7 @@ function free_subtree!(t::ImplicitTreap, i)
 	@inbounds begin
 		sizehint!(t.free, length(t.free) + Int(t.nodes[i].size))
 		push!(t.free, i)
-		done = length(t.free) + 1
+		done = length(t.free)
 		# we use `free` itself as a stack to mark the nodes to be freed;
 		# nodes up to `done` have been treated:
 		while done ≤ length(t.free)
@@ -174,47 +167,111 @@ function free_subtree!(t::ImplicitTreap, i)
 	end
 end
 
-function append_sorted!(t::ImplicitTreap{T, J}, values, spine::Vector{J} = J[]) where {T, J}
+
+
+"""    split!(t, i, k)
+
+Splits the subtree rooted at `root` into two subtrees, with the left one
+having weight `w`."""
+function split!(t::ImplicitTreap, root, w)
+	J = indextype(t)
+	i = J(root)
+	rem = J(w)
+	empty!(t.stack)
+	# Descend to the split point, i.e. the leaf having `rem` nodes to its left
+	# We use the **sign** on the stack to mark the direction we went.
+	@inbounds while !iszero(i)
+		n = t.nodes[i]
+		lsize = subtreesize(t, n.left)
+		if rem ≤ lsize
+			push!(t.stack, -i) # left: sign -1
+			i = n.left
+		else
+			push!(t.stack, i)
+			rem-= (lsize + one(J))
+			i = n.right
+		end
+	end
+	# Build both subtrees by reattaching the cut edges to the appropriate
+	# subtree.
+	a, b = zero(J), zero(J)
+	@inbounds for step in Iterators.reverse(t.stack)
+		if step < zero(J) # go left
+			b = setleft!(t, -step, b)
+		else
+			a = setright!(t, step, a)
+		end
+	end
+	return (a, b)
+end
+
+"Merge subtrees `left` and `right` (all items in `left` precede `right`),
+preserving max-heap priority."
+function merge!(t::ImplicitTreap, left, right)
+	J = indextype(t)
+	a, b = J(left), J(right)
+	empty!(t.stack)
+	@inbounds while !iszero(a) && !iszero(b)
+		na, nb = t.nodes[a], t.nodes[b]
+    if na.priority > nb.priority || (na.priority == nb.priority && a > b)
+			push!(t.stack, a)
+			a = na.right
+		else
+			push!(t.stack, -b)
+			b = nb.left
+		end
+	end
+	res = iszero(a) ? b : a
+	@inbounds for step in Iterators.reverse(t.stack)
+		if step < zero(J)
+			res = setleft!(t, -step, res)
+		else
+			res = setright!(t, step, res)
+		end
+	end
+	return res
+end
+
+"""    build_treap!(t, values)
+
+Creates a new (unattached) treap from the (sorted) list of `values`,
+and returns the new root."""
+function build_treap!(t::ImplicitTreap, values)
 	# entries of `values` are already sorted, so each newly inserted value
 	# will go to the right of all previously inserted values.
 	#
-	# `spine` holds the right border of the current treap, sorted from root
+	# `stack` holds the right border of the current treap, sorted from root
 	# to leaves (= decreasing priority). 
-  empty!(spine)
+  empty!(t.stack)
   @inbounds for v in values
     new_i = alloc_node!(t, v)
     new_p = t.nodes[new_i].priority
-    last_popped = zero(indextype(t))
-		# since we insert in order, our new node will be insert along the
+    child = zero(indextype(t))
+		# since we insert in order, our new node will be inserted along the
 		# right boundary (`spine`) of the tree;
 		# more precisely, its parent will be the lowest node with higher
 		# priority, and its child will be the highest node with lower
 		# priority.
-		# note that the traversal is sequential, because `spine` is small: we
+		# note that the traversal is sequential, because `stack` is small: we
 		# don't need dichotomy here.
-    while !isempty(spine)
-      parent_i = spine[end]
+    while !isempty(t.stack)
+      parent_i = last(t.stack)
       parent_p = t.nodes[parent_i].priority
       (parent_p > new_p || (parent_p == new_p && parent_i > new_i)) && break
-      child = recount!(t, pop!(spine))
+      child = recount!(t, pop!(t.stack))
     end
     if !iszero(child)
-      n = t.nodes[new_i]
-      @reset n.left = child
-      t.nodes[new_i] = n
+			setleft!(t, new_i, child)
     end
-    if !isempty(spine)
-      parent_i = spine[end]
-      parent_n = t.nodes[parent_i]
-      @reset parent_n.right = new_i
-      t.nodes[parent_i] = parent_n
+    if !isempty(t.stack)
+			setright!(t, last(t.stack), new_i)
     end
-    push!(spine, new_i)
+    push!(t.stack, new_i)
   end
   root = zero(indextype(t))
-  while !isempty(spine)
-    root = recount!(t, pop!(spine))
-  end
+	@inbounds for p in Iterators.reverse(t.stack)
+		root = recount!(t, p)
+	end
   return root
 end
 
@@ -228,14 +285,14 @@ function Base.splice!(t::ImplicitTreap, r::UnitRange{<:Integer},
   mid, right = split!(t, rest, indextype(t)(hi - lo + 1))
   free_subtree!(t, mid)
 
-  fresh = append_sorted!(t, replacement)
+  fresh = build_treap!(t, replacement)
   t.root = merge!(t, merge!(t, left, fresh), right)
   return t
 end
 
 function ImplicitTreap{T,J}(values; kw...) where{T,J}
 	t = ImplicitTreap{T,J}(; kw...)
-	t.root = append_sorted!(t, values)
+	t.root = build_treap!(t, values)
 	return t
 end
 
