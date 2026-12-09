@@ -112,6 +112,26 @@ end
 	return t.leaf[i ≥ d ? i - d + 1 : i - d + 1 + nleaves(t)]
 end
 
+"counts the number of leaves in the subtree below node `i`."
+@inline function subtree_nleaves(t::BoxTree, i::Int)
+	n = nleaves(t)
+	# number of levels between `i` and the leaves:
+	levels = leading_zeros(i) - leading_zeros(t.firstleaf)
+	# the subtree starts as (i<<levels), and should be (1<<levels) wide;
+	start = i << levels
+	span = 1 << levels
+	# but leaves after lastleaf (=2n-1) should be *raised* by one level,
+	# i.e. replaced by their *parent*. This is the count of leaves at bottom:
+	bottom = clamp(2*n - start, 0, span)
+	return (span >> 1) + (bottom >> 1)
+end
+"""Number of leaves in the left branch of a complete binary tree with n leaves.
+https://oeis.org/A006165"""
+@inline function leftcount(n::Integer)
+	m = prevpow(2, n-1)
+	min(m, n - (m >> 1))
+end
+
 """    SpatialSorting.tree(boxes; position)
 Builds a tree representing the spatial disposition of the boxes.
 """
@@ -123,25 +143,6 @@ function tree(::Type{J}, boxes; position = position) where{J<:Integer}
 	tree = BoxTree{J,eltype(boxes)}(undef, n)
 	iszero(n) && return tree
 
-	# Number of leaves in the left branch of a complete binary tree with n leaves.
-	# https://oeis.org/A006165
-	@inline function leftcount(n::Integer)
-		m = prevpow(2, n-1)
-		min(m, n - (m >> 1))
-	end
-	# counts the number of leaves in the subtree below node `i`
-	@inline function subtree_nleaves(i::Int)
-		# number of levels between `i` and the leaves:
-		levels = leading_zeros(i) - leading_zeros(tree.firstleaf)
-		# the subtree starts as (i<<levels), and should be (1<<levels) wide;
-		start = i << levels
-		span = 1 << levels
-		# but leaves after lastleaf (=2n-1) should be *raised* by one level,
-		# i.e. replaced by their *parent*. This is the count of leaves at bottom:
-		bottom = clamp(2*n - start, 0, span)
-		return (span >> 1) + (bottom >> 1)
-	end
-
 	if n > 1
 		# `interval[k]` is the range of leaves accessed by inner node `k`
 		points = position.(boxes)
@@ -149,7 +150,7 @@ function tree(::Type{J}, boxes; position = position) where{J<:Integer}
 		@inbounds for i in 1:(n-1)
 			# at the start of a new level, the subtree restarts from the left:
 			ispow2(i) && (start = 1)
-			nleaves = subtree_nleaves(i)
+			nleaves = subtree_nleaves(tree, i)
 			subtree = view(tree.leaf, start:(start+nleaves-1))
 			axis = largest_spread_coord(view(points, subtree))
 			partialsort!(subtree, leftcount(length(subtree)); by=i->points[i][axis])
@@ -170,7 +171,7 @@ end
 Fills `found` with the indices in `tree` which intersect `box`.
 `todo` is an optional already-allocated stack; it is left empty.
 """
-function search!(found::Vector{J}, tree::BoxTree{J}, box,
+function search!(found, tree::BoxTree{J}, box,
 		todo = sizehint!(Int[], 64)) where{J<:Integer}
 	@assert(found !== todo, "found, todo must be distinct buffers")
 	empty!(found)
@@ -238,9 +239,8 @@ end
 """   SpatialSorting.duplicates(points, ε)
 The pairs of indices (i,j) such that ‖p[i]-p[j]‖∞ ≤ ε.
 """
-duplicates(points, ε = false) = duplicates(Int32, points)
+duplicates(points, ε = false) = duplicates(Int32, points, ε)
 function duplicates(::Type{J}, points, ε = false) where{J<:Integer}
-	# FIXME: do we need Float64 there?
 	T = promote_type(eltype(eltype(points)), eltype(ε))
 	εT = T(ε)
 	boxes = [let q = T.(p); Box(q, q .+ εT) end for p in points]
@@ -250,11 +250,12 @@ end
 """    SpatialSorting.inclusions(points, boxes, ε)
 Indices (i, j) such that `point[i] ∈ box[j]`.
 """
-inclusions(boxes, points, ε = false) = inclusions(Int32, points, ε)
+inclusions(boxes, points, ε = false) = inclusions(Int32, boxes, points, ε)
 function inclusions(::Type{J}, points, boxes, ε) where{J<:Integer}
 	result = NTuple{2,J}[]
 	(isempty(points) || isempty(boxes)) && return result
-	T = promote_type(eltype(eltype(boxes)), eltype(eltype(points)), typeof(ε))
+	T = promote_type(eltype(eltype(eltype(boxes))),
+		eltype(eltype(points)), typeof(ε))
 	t = tree(J, boxes)
 	εT = T(ε)
 	found = J[]

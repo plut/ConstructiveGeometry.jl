@@ -34,7 +34,7 @@ binary search trees, supporting the following operations:
 | `insert!(tree, i, value)` | inserts one value | `O(log n)` |
 | `deleteat!(tree, i)` | deletes one value | `O(log n)` |
 | `deleteat!(tree, range)` | deletes one consecutive range | `O(r+log n)`|
-| `search_range(tree, cmp)` | comparator-based search | `O(log n)` |
+| `searchrange(tree, cmp)` | comparator-based search | `O(log n)` |
 | `splice!(tree, range, repl)` | replaces with subtree | `O(r+s+log n)`|
 
 """
@@ -52,6 +52,9 @@ end
 	ImplicitTreap{T,J,unsigned(J),typeof(rng)}(T[],
 		TreapNode{J,unsigned(J)}[], J[], zero(J), rng, sizehint!(J[], 64))
 @inline ImplicitTreap{T}(; kw...) where{T} = ImplicitTreap{T,Int32}(; kw...)
+
+@inline ImplicitTreap{T}(values; kw...) where{T} =
+	ImplicitTreap{T,Int32}(values; kw...)
 @inline ImplicitTreap(values; kw...) =
 	ImplicitTreap{eltype(values)}(values; kw...)
 
@@ -125,20 +128,23 @@ end
 	J = indextype(t)
 	@inbounds begin
 		n = t.nodes[i]
-		@reset t.nodes[i].size =
-			one(J) + subtreesize(t, n.left) + subtreesize(t, n.right)
+		w = one(J) + subtreesize(t, n.left) + subtreesize(t, n.right)
+		@inbounds (n = t.nodes[i]; @reset n.size = w; t.nodes[i] = n)
+#  		t.nodes[i] = @set n.size = w
 	end
 	return J(i)
 end
 
 "Sets i.left = child, returns i."
 @inline function setleft!(t::ImplicitTreap, i, child)
-	@inbounds @reset t.nodes[i].left = child
+#  	@inbounds t.nodes[i] = @set t.nodes[i].left = child
+	@inbounds (n = t.nodes[i]; @reset n.left = child; t.nodes[i] = n)
 	return recount!(t, i)
 end
 "Sets i.right = child, returns i."
 @inline function setright!(t::ImplicitTreap, i, child)
-	@inbounds @reset t.nodes[i].right = child
+#  	@inbounds t.nodes[i] = @set t.nodes[i].right = child
+	@inbounds (n = t.nodes[i]; @reset n.right = child; t.nodes[i] = n)
 	return recount!(t, i)
 end
 
@@ -317,7 +323,7 @@ Base.pop!(t::ImplicitTreap) = (v = t[end]; deleteat!(t, length(t)); v)
 Base.pushfirst!(t::ImplicitTreap, v) = insert!(t, 1, v)
 Base.popfirst!(t::ImplicitTreap) = (v = t[1]; deleteat!(t, 1); v)
 
-"""    search_range(t::ImplicitTreap, cmp) -> UnitRange{Int}
+"""    searchrange(t::ImplicitTreap, cmp) -> UnitRange{Int}
 
 Given a monotone test function `cmp` on the elements of `t`,
 returns the continous range of indices on which `cmp` is zero.
@@ -326,7 +332,7 @@ If no element matches, returns an empty insertion range `pos:(pos - 1)`,
 where `pos` is the 1-based rank where matching elements would be inserted.
 (This is the same return value as `Base.searchsorted`).
 """
-function search_range(t::ImplicitTreap, cmp)
+function searchrange(t::ImplicitTreap, cmp)
   # Lower bound: first index where cmp(t[idx]) ≥ 0
   lo = 1
   i = t.root
