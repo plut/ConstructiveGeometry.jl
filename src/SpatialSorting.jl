@@ -27,6 +27,53 @@ The `boxes` may be of any type, as long as the following operations exist:
 module SpatialSorting
 using StaticArrays
 
+"non-allocating version of `Base.partialsort!`."
+Base.@propagate_inbounds function partialqsort!(array, k; by::F) where{F}
+	lo, hi = firstindex(array), lastindex(array)
+	while lo < hi
+		mid = (lo + hi) >>> 1
+		a, b, c = by(array[lo]), by(array[mid]), by(array[hi])
+		pivot = max(min(a, b), min(max(a, b), c)) # median of 3
+		i, j = lo, hi
+		while i ≤ j
+			while by(array[i]) < pivot; i+=1 end
+			while by(array[j]) > pivot; j-= 1 end
+			if i ≤ j
+				array[i], array[j] = array[j], array[i]
+				i+= 1
+				j-= 1
+			end
+		end
+		if k ≤ j
+			hi = j
+		elseif k ≥ i
+			lo = i
+		else
+			return
+		end
+	end
+end
+
+"Same as `Base.permute!`, except it leaves the permutation untouched."
+@inline function stable_permute!(array, perm::AbstractVector{<:Signed};
+		getperm::F = Base.getindex) where{F}
+	@inbounds for start in eachindex(array, perm)
+		# follow the permutation cycle starting at `start`, unless it is
+		# already visited (which is marked with a minus sign):
+		perm[start] < 0 && continue
+		i = start; save = array[start]
+		while true # follow the cycle
+			next = abs(getperm(perm, i))
+			perm[i] = -perm[i] # mark as visited
+			next == start && break
+			array[i] = array[next]
+			i = next
+		end
+		array[i] = save
+	end
+	perm.= .- perm
+end
+
 """    Box{P}
 
 A closed axis-aligned bounding box (AABB), delimited by points of type `P`.
@@ -47,9 +94,16 @@ end
 	Box(max.(a.min, b.min), min.(a.max, b.max))
 @inline Base.merge(a::Box, b::Box) = Box(min.(a.min, b.min), max.(a.max, b.max))
 @inline position(b::Box) = b.min + b.max
-@inline intersects(a::Box, b::Box) = all(eachindex(a.min)) do i
-	a.min[i] ≤ a.max[i] && b.min[i] ≤ b.max[i] &&
-	a.min[i] ≤ b.max[i] && b.min[i] ≤ a.max[i]
+#  @inline intersects(a::Box, b::Box) = all(eachindex(a.min)) do i
+#  	a.min[i] ≤ a.max[i] && b.min[i] ≤ b.max[i] &&
+#  	a.min[i] ≤ b.max[i] && b.min[i] ≤ a.max[i]
+#  end
+@inline function intersects(a::Box, b::Box)
+	@inbounds for i in eachindex(a.min)
+		(a.min[i] ≤ a.max[i] && b.min[i] ≤ b.max[i] &&
+		a.min[i] ≤ b.max[i] && b.min[i] ≤ a.max[i]) || return false
+	end
+	return true
 end
 @inline Base.issubset(a::Box, b::Box) = isempty(a) ||
 	(all(min(a) .≥ min(b)) && all(max(a) .≤ max(b)))
@@ -75,7 +129,10 @@ end
 	v[1] < v[2] ? (v[2] < v[3] ? 3 : 2) : (v[1] < v[3] ? 3 : 1)
 @inline function largest_spread_coord(points)
 	lo = hi = @inbounds first(points)
-	@inbounds for p in Iterators.drop(points, 1)
+	n = length(points)
+	step = max(1, n >>> 5) # sample up to ~64 points for O(1) axis selection on large subtrees
+	@inbounds for i in (1+step):step:n
+		p = points[i]
 		lo = min.(lo, p)
 		hi = max.(hi, p)
 	end
@@ -163,26 +220,14 @@ function tree(::Type{J}, itr; position::F = position) where{J<:Integer,F}
 		nleaves = subtree_nleaves(tree, i)
 		subtree = view(tree.perm, start:(start+nleaves-1))
 		axis = largest_spread_coord(view(points, subtree))
-		partialsort!(subtree, leftcount(length(subtree)); by=i->points[i][axis])
+		@inbounds partialqsort!(subtree, leftcount(length(subtree));
+			by=let axis=axis, points=points; i->points[i][axis] end)
 		start+= nleaves
 	end
 	# rearrange the leaves in the order matching the computed permutation
 	# i.e. leaves[i] = orig[to_leaf(tree, n-1+i)]
-	@inbounds for start in 1:n
-		# follow the permutation cycle starting at `start`, unless it is
-		# already visited (which is marked with a minus sign):
-		tree.perm[start] < 0 && continue
-		i = start; save = leaves[start]
-		while true # follow the cycle
-			next = abs(to_leaf(tree, n - 1 + i))
-			tree.perm[i] = -tree.perm[i] # mark as visited
-			next == start && break
-			leaves[i] = leaves[next]
-			i = next
-		end
-		leaves[i] = save
-	end
-	tree.perm.= .- tree.perm
+	@inbounds stable_permute!(leaves, tree.perm;
+		getperm = let tree=tree, n=n; (_, i)->to_leaf(tree, n - 1 + i) end)
 				
 	@inbounds for i in n-1:-1:1
 		boxes[i] = merge(boxes[2i], boxes[2i+1])
