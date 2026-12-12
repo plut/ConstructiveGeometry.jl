@@ -1,8 +1,10 @@
+isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
 isdefined(@__MODULE__, :PlanarGeometry) || include("PlanarGeometry.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
 module SnapRounding
 using StaticArrays
 using FixedPointNumbers
+using ..EquivalenceStructures
 using ..PlanarGeometry: det2, orient2, uniquesort!, wide_mul
 using ..SpatialSorting: Box, intersections
 
@@ -166,38 +168,6 @@ end
 Base.@propagate_inbounds edge_bboxes(vertices, edges, ε...) =
 	(edge_bbox(vertices, e, ε...) for  e in edges)
 
-"""    deduplicate([type = Int32,] vertices; [maplen])
-Groups vertices which snaps to the same pixel. Returns a tuple:
- - `pixels`: sorted (lex) vector of pixels containing at least one vertex;
- - `pointmap`: maps vertex index to pixel index.
-Optional:
- - `maplen`: `pointmap` will only be defined up to this length.
-"""
-deduplicate(vertices; kw...) = deduplicate(Int32, vertices; kw...)
-function deduplicate(J::Type{<:Integer}, vertices; maplen = length(vertices))
-	isempty(vertices) && return (; pixels = eltype(vertices)[], pointmap = J[])
-	perm = sortperm(vertices)
-	pixels = sizehint!(eltype(vertices)[], length(vertices))
-	pointmap = Vector{J}(undef, maplen)
-	@inbounds begin
-		i = perm[1]
-		last_seen = vertices[i]
-		push!(pixels, last_seen)
-		(i ≤ maplen) && (pointmap[i] = one(J))
-		for (k, i) in Iterators.drop(pairs(perm), 1)
-			v = vertices[i]
-			if v ≠ last_seen
-				last_seen = v
-				push!(pixels, v)
-			end
-			if i ≤ maplen
-				pointmap[i] = J(length(pixels))
-			end
-		end
-	end
-	return (; pixels, pointmap)
-end
-
 # Snap rounding algorithm ««1
 """    hotpixels([J = Int32,] vertices, edges; stack)
 Taking as inputs integer-coordinate snapped vertices,
@@ -226,7 +196,9 @@ function hotpixels(J::Type{<:Integer}, vertices, edges; stack = NTuple{2,Int}[])
 		!isnothing(r) && push!(hot, r)
 	end
 	# we don't need `pointmap` for the segment intersections:
-	return deduplicate(J, hot; maplen = length(vertices))
+	(names, class) = EquivalenceStructures.uniquenames(J, hot;
+		maplen = length(vertices))
+	return (; pixels = names, pointmap = class)
 end
 
 """    tracechains([J = Int32,] vertices, edges, pixels; [stack])

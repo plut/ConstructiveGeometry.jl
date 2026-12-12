@@ -33,7 +33,6 @@ const EQ = EquivalenceStructures
 	@test EQ.connect!(u,1,2) === u
 	@test EQ.connect!(u,1,2) === u
 	@test_throws AssertionError EQ.UnionFind(-1)
-@test_throws ArgumentError EQ.equivalence_structure_flat(3,[1,2,3])
 end
 @testset "weighted equivalence and normalization" begin
 	rng = MersenneTwister(1947)

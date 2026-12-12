@@ -9,30 +9,39 @@ in practice, about 5x faster (even on a 64-bit test machine) than `Int`.
 """
 module EquivalenceStructures
 
-"""    uniquenames(list)
+"""    uniquenames([J = Int32,] list; [maplen = length(list)])
 
 Returns a pair `(names, class)`, where `names  = unique(sort(list))`,
 and  `class[i]` is the index of the name of the `i`-th element of the list.
 In particular, this should satisfy `isequal(names[idx], list)`.
+
+The `class` list will stop at `maplen` if this is provided.
+(This is used in `SnapRounding.hotpixels`).
 """
-function uniquenames(list)
-	isempty(list) && return (empty(list), Int[])
+uniquenames(list; kw...) = uniquenames(Int32, list; kw...)
+function uniquenames(J::Type{<:Integer}, list; maplen = length(list))
+	isempty(list) && return (empty(list), J[])
 	perm = sortperm(list)
+	names = sizehint!(similar(list, 0), length(list))
+	idx = Vector{J}(undef, maplen)
 	# x: last seen element; y: its index.
 	# TODO: write in-place in `perm`
 	# no, bad idea, following cycles is worse than reallocating
-	x = list[perm[1]]
-	names = push!(similar(list, 0), x)
-	idx = similar(perm)
-	idx[perm[1]] = j = 1
-	for i in 2:length(perm)
-		k = perm[i]; y = list[k]
-		if !isequal(x, y) # this is a new element
-			 x = y
-			 push!(names,x)
-			 j += 1
+	@inbounds begin
+		i = perm[1]
+		last_seen = list[i]
+		push!(names, last_seen)
+		(perm[1] ≤ maplen) && (idx[perm[1]] = one(J))
+		for i in Iterators.drop(perm, 1)
+			v = list[i]
+			if !isequal(last_seen, v) # this is a new element
+				 last_seen = v
+				 push!(names, v)
+			end
+			if i ≤ maplen
+				idx[i] = J(length(names))
+			end
 		end
-		idx[k] = j
 	end
 	(names, idx)
 end
@@ -99,8 +108,8 @@ Connects points `i` and `j`, merging components if needed;
 returns the structure.
 """
 function connect!(u::UnionFind, i, j)
-	x = root_compress(u, i)
-	y = root_compress(u, j)
+	x = root_compress!(u, i)
+	y = root_compress!(u, j)
 	(x == y) && return u
 	if u.treesize[x] < u.treesize[y]
 		x, y = y, x
@@ -244,10 +253,10 @@ Equivalence structure for arbitrary (sortable) objects. Useful methods:
  - `classes(s)`: iterator over all equivalence classes.
  - `representative(s, x)`: same as `first(class(s, x))`.
 """ 
-struct EquivalenceStructure{V}
+struct EquivalenceStructure{J,V}
 	elements::V
-	class_idx::Vector{Int}
-	class::Vector{Vector{Int}}
+	class_idx::Vector{J}
+	class::Vector{Vector{J}}
 end
 @inline elements(s::EquivalenceStructure) = s.elements
 @inline classes(s::EquivalenceStructure) = (s.elements[c] for c ∈ s.class)
@@ -276,8 +285,8 @@ representative(s::EquivalenceStructure, x) =
 
 """    Representatives
 An iterator over representatives of classes in an `EquivalenceStructure`."""
-struct Representatives{V}
-	eqv::EquivalenceStructure{V}
+struct Representatives{J,V}
+	eqv::EquivalenceStructure{J,V}
 end
 @inline representatives(s::EquivalenceStructure) = Representatives(s)
 @inline Base.keys(r::Representatives) = elements(r.eqv)
@@ -295,51 +304,43 @@ function Base.iterate(r::Representatives, i = 1)
 	return (x => s.elements[first(s.class[s.class_idx[i]])], i+1)
 end
 
-"""    equivalence_structure_flat(n, rel_flat)
-`n` is the number of labels on which we build;
-`rel_flat` is a flat list of pairs: r[1] ~ r[2], r[3] ~ r[4] etc.
-(its length must be even, or we throw `ArgumentError`).
-Returns the built `EquivalenceStructure`.
+"""    equivalence_structure(n, relation)
+
+Builds classes on `1:n` from the given `relation` (an iterator over
+connected pairs (i,j)), including singleton elements.
 """
-function equivalence_structure_flat(n::Integer, rel_flat)
-	iseven(length(rel_flat)) ||
-		throw(ArgumentError("Relation must contain pairs: $rel_flat"))
+function equivalence_structure(n::Integer, relation)
+	J = typeof(n)
 	u = UnionFind(n)
-	for i in 1:2:length(rel_flat)
-		connect!(u, rel_flat[i], rel_flat[i+1])
+	for (x, y) in relation
+		connect!(u, x, y)
 	end
-	classes = Vector{Int}[]
-	class_idx = Vector{Int}(undef, n)
-	# the roots can already be known at this point; set up the list of classes:
-	for i in one(n):n
+	classes = Vector{J}[]
+	class_idx = Vector{J}(undef, n)
+	# the roots are already known at this point, we can set up the list of
+	# classes:
+	@inbounds for i in one(n):n
 		if u.parent[i] == i
-			push!(classes, Int[])
-			class_idx[i] = length(classes)
+			push!(classes, J[])
+			class_idx[i] = J(length(classes))
 		end
 	end
-	for i in one(n):n
-		c = class_idx[root(u, i)] # this is defined!
+	@inbounds for i in one(n):n
+		c = class_idx[root(u, i)]
 		class_idx[i] = c
 		push!(classes[c], i)
 	end
 	return EquivalenceStructure(Base.OneTo(n), class_idx, classes)
 end
-"""    equivalence_structure(n, relation)
-
-Builds classes on `1:n` from the given `relation`,
-including singleton elements.
-"""
-equivalence_structure(n::Integer, relation) =
-	equivalence_structure_flat(n, Iterators.flatten(relation))
 """    equivalence_structure(relation)
 Builds classes including only the elements which appear
 anywhere in the relation.
 """
-function equivalence_structure(relation)
-	# FIXME: used to be a `reinterpret` instead:
+equivalence_structure(relation) = equivalence_structure(Int32, relation)
+function equivalence_structure(J::Type{<:Integer}, relation)
 	rel_flat = collect(Iterators.flatten(relation))
-	names, idx = uniquenames(rel_flat)
-	eqv = equivalence_structure_flat(length(names), idx)
+	names, idx = uniquenames(J, rel_flat)
+	eqv = equivalence_structure(J(length(names)), Iterators.partition(idx, 2))
 	return EquivalenceStructure(names, eqv.class_idx, eqv.class)
 end
 

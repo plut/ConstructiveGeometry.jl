@@ -1,10 +1,10 @@
+isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
 """   PlanarGeometry
 
 Basic shared functions of planar geometry.
 """
 module PlanarGeometry
-#  isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
-#  using ..SpatialSorting
+using ..SpatialSorting
 using StaticArrays
 using FixedPointNumbers
 
