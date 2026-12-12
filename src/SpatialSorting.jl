@@ -18,7 +18,7 @@ The `tree` function has an average-time quasi-linear complexity
 (w.r.to the number of boxes), while `search(tree, box)` is quasi-constant.
 
 The `boxes` may be of any type, as long as the following operations exist:
- - `SpatialSorting.position(box)`: converts the box to a point
+ - `SpatialSorting.center(box)`: converts the box to a point
    (`AbstractVector`) representing the position of the box
    (e.g. the box center, or any affine transformation thereof);
  - `Base.merge(box1, box2)`: (any superset of) the union of the two boxes;
@@ -93,7 +93,7 @@ end
 @inline Base.intersect(a::Box, b::Box) =
 	Box(max.(a.min, b.min), min.(a.max, b.max))
 @inline Base.merge(a::Box, b::Box) = Box(min.(a.min, b.min), max.(a.max, b.max))
-@inline position(b::Box) = b.min + b.max
+@inline center(b::Box) = b.min + b.max
 #  @inline intersects(a::Box, b::Box) = all(eachindex(a.min)) do i
 #  	a.min[i] ≤ a.max[i] && b.min[i] ≤ b.max[i] &&
 #  	a.min[i] ≤ b.max[i] && b.min[i] ≤ a.max[i]
@@ -196,7 +196,7 @@ end
 Builds a tree representing the spatial disposition of the boxes.
 """
 tree(boxes; kw...) = tree(Int32, boxes; kw...)
-function tree(::Type{J}, itr; position::F = position) where{J<:Integer,F}
+function tree(::Type{J}, itr; position::F = center) where{J<:Integer,F}
 	if Base.IteratorSize(itr) isa Base.SizeUnknown
 		boxes = collect(itr)
 		n = length(boxes)
@@ -327,10 +327,11 @@ but also depends on the number of intersecting pairs. """
 @inline intersections(boxes1, boxes2; kw...) =
 	intersections(Int32, boxes1, boxes2; kw...)
 @inline intersections(J::Type{<:Integer}, boxes1, boxes2;
-		stack=NTuple{2,Int}[], kw...)=
-	intersections(tree(J, boxes1; kw...), tree(J, boxes2; kw...); stack)
+		stack=NTuple{2,Int}[], pos1 = center, pos2 = center)=
+	intersections(tree(J, boxes1; position = pos1),
+		tree(J, boxes2; position = pos2); stack)
 
-@inline pointtree(J::Type{<:Integer}, points, ε) =
+@inline pointtree(J::Type{<:Integer}, points, ε=zero(eltype(eltype(points))))=
 	tree(J, (let q = typeof(ε).(p); Box(q, q .+ ε) end for p in points);
 		position = min)
 """   SpatialSorting.duplicates(points, ε)

@@ -41,11 +41,18 @@ end
 @inline Base.one(N::Type{NamedIndex{R,T}}) where{R,T} = N(one(T))
 @inline Base.:+(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
 	NamedIndex{R}(Integer(a)+Integer(b))
-@inline Base.:-(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
-	NamedIndex{R}(Integer(a)-Integer(b))
 # used for indexing into UnitRanges, and for incrementing:
 @inline Base.:+(a::NamedIndex{R}, n::Signed) where{R} =
 	NamedIndex{R}(Integer(a) + n)
+@inline Base.:-(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
+	NamedIndex{R}(Integer(a)-Integer(b))
+@inline Base.:-(a::NamedIndex{R}, n::Signed) where {R} =
+	NamedIndex{R}(Integer(a) - n)
+
+@inline Base.typemax(::Type{NamedIndex{R, T}}) where {R, T} =
+	NamedIndex{R, T}(typemax(T))
+@inline Base.typemin(::Type{NamedIndex{R, T}}) where {R, T} =
+	NamedIndex{R, T}(typemin(T))
 
 """    @NamedIndex Name [prefix]
 
@@ -61,7 +68,7 @@ macro NamedIndex(name, prefix = name)
 	alias = esc(name)
 	quote
 		abstract type $role end
-		const $alias = NamedIndex{$role}
+		Core.@__doc__ const $alias = NamedIndex{$role}
 		Base.show(io::IO, ::Type{<:$alias}) = print(io, $(QuoteNode(name)))
 		Base.show(io::IO, a::$alias) =
 			print(io, $(QuoteNode(prefix)), Integer(a))

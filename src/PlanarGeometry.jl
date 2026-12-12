@@ -3,20 +3,21 @@
 Basic shared functions of planar geometry.
 """
 module PlanarGeometry
-using ..SpatialSorting
+#  isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
+#  using ..SpatialSorting
 using StaticArrays
 using FixedPointNumbers
 
 # 1. Elementary functions ««1
 """    wide_mul(x, y)
 
-Computes the area, widening the type if needed (for `Fixed`)."""
+Computes the area, widening the type if needed (for integer-based types)."""
+@inline wide_mul(x::T, y::T) where{T<:Integer} = widen(x) * widen(y)
+@inline wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
 @inline function wide_mul(x::Fixed{T,M}, y::Fixed{T,N}) where{T<:Integer, M, N}
 	W = widen(T)
 	reinterpret(Fixed{W,M+N}, W(reinterpret(T, x)) * W(reinterpret(T, y)))
 end
-@inline wide_mul(x::T, y::T) where{T<:Integer} = widen(x) * widen(y)
-@inline wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
 
 "det2([T,] u, v): two-dimensional determinant of vectors u, v"
 @inline det2(u, v) = wide_mul(u[1],v[2]) - wide_mul(u[2], v[1])
@@ -85,50 +86,6 @@ rounded to 0 when smaller than 8*machine-ε.
 	p = wide_mul(u[1], v[2])
 	q = wide_mul(u[2], v[1])
 	orient_snap(p-q, p, q)
-end
-
-"A half-open pixel: [p-ε, p+ε[."
-struct Pixel{P,E}
-	center::P
-	ε::E
-end
-Base.in(point, pixel::Pixel) = all(eachindex(pixel.center)) do i
-	-pixel.ε ≤ point[i] - pixel.center[i] < pixel.ε
-end
-
-"a closed segment"
-struct Segment{P,Q}
-	p::P
-	q::Q
-end
-
-"does segment hit the box? as a boolean."
-function intersects(segment::Segment, pixel::Pixel)
-	# uses separating axis theorem:
-	# both convex bodies intersect iff, for each normal to one of their
-	# faces, the projections intersect
-	# there are 3 normals: horizontal, vertical (box), slanted (segment)
-	a = SVector(segment.p[1] - pixel.center[1], segment.p[2] - pixel.center[2])
-	b = SVector(segment.q[1] - pixel.center[1], segment.q[2] - pixel.center[2])
-	left, right = a[1] < b[1] ? (a, b) : (b, a)
-	ε = pixel.ε
-	# first two normals: horizontal and vertical axis
-	right[1] < -ε && return false
-	left[1] ≥ ε && return false
-	max(left[2], right[2]) < -ε && return false
-	min(left[2], right[2]) ≥ ε && return false
-	# if the segment is axis-aligned and both projection cross, then it hits:
-	left[1] == right[1] && return true
-	left[2] == right[2] && return true
-	# third normal is the normal to the segment itself,
-	# i.e. are all four corners of the square on the same side?
-	v = right - left
-	d = det2(left, right)
-	r = wide_mul(ε, v[1] + abs(v[2]))
-	area = abs(d)
-	area < r && return true # signed distance from (0,0) to line
-	area > r && return false # too far!
-	return d == wide_mul(ε, v[1] - v[2]) # grazing bottom-left corner
 end
 
 # 2. 2d functions ««1
