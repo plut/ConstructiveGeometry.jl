@@ -7,6 +7,7 @@ using ..SpatialSorting
 using StaticArrays
 using FixedPointNumbers
 
+# 1. Elementary functions ««1
 """    wide_mul(x, y)
 
 Computes the area, widening the type if needed (for `Fixed`)."""
@@ -33,6 +34,7 @@ end
 	wide_mul(u[3], v[1]) - wide_mul(u[1], v[3]),
 	wide_mul(u[1], v[2]) - wide_mul(u[2], v[1]))
 "wide_norm(u): ‖u‖₂², with wide_mul output type."
+@inline wide_dot(u, v) = mapreduce(wide_mul, +, u, v)
 @inline wide_norm(u) = sum(x->wide_mul(x, x), u)
 
 @inline function assert_finite(p, d)
@@ -70,14 +72,12 @@ Snap test for almost-collinear vectors."""
 @inline orient_snap(d::Union{Fixed,Integer}, _, _) = d
 @inline orient_snap(d::T, p, q) where{T<:AbstractFloat} =
 	abs(d) ≤ 8*eps(T)*(abs(p) + abs(q)) ? zero(T) : d
-	
-
-# 2d functions
 """    orient2(a, b, c)
 
 Determinant of the triangle (abc); > 0 for counterclockwise,
 rounded to 0 when smaller than 8*machine-ε.
 
+(Shewshuck's primitive).
 """
 @inline function orient2(a, b, c)
 	u = (b[1]-a[1], b[2]-a[2])
@@ -86,6 +86,52 @@ rounded to 0 when smaller than 8*machine-ε.
 	q = wide_mul(u[2], v[1])
 	orient_snap(p-q, p, q)
 end
+
+"A half-open pixel: [p-ε, p+ε[."
+struct Pixel{P,E}
+	center::P
+	ε::E
+end
+Base.in(point, pixel::Pixel) = all(eachindex(pixel.center)) do i
+	-pixel.ε ≤ point[i] - pixel.center[i] < pixel.ε
+end
+
+"a closed segment"
+struct Segment{P,Q}
+	p::P
+	q::Q
+end
+
+"does segment hit the box? as a boolean."
+function intersects(segment::Segment, pixel::Pixel)
+	# uses separating axis theorem:
+	# both convex bodies intersect iff, for each normal to one of their
+	# faces, the projections intersect
+	# there are 3 normals: horizontal, vertical (box), slanted (segment)
+	a = SVector(segment.p[1] - pixel.center[1], segment.p[2] - pixel.center[2])
+	b = SVector(segment.q[1] - pixel.center[1], segment.q[2] - pixel.center[2])
+	left, right = a[1] < b[1] ? (a, b) : (b, a)
+	ε = pixel.ε
+	# first two normals: horizontal and vertical axis
+	right[1] < -ε && return false
+	left[1] ≥ ε && return false
+	max(left[2], right[2]) < -ε && return false
+	min(left[2], right[2]) ≥ ε && return false
+	# if the segment is axis-aligned and both projection cross, then it hits:
+	left[1] == right[1] && return true
+	left[2] == right[2] && return true
+	# third normal is the normal to the segment itself,
+	# i.e. are all four corners of the square on the same side?
+	v = right - left
+	d = det2(left, right)
+	r = wide_mul(ε, v[1] + abs(v[2]))
+	area = abs(d)
+	area < r && return true # signed distance from (0,0) to line
+	area > r && return false # too far!
+	return d == wide_mul(ε, v[1] - v[2]) # grazing bottom-left corner
+end
+
+# 2. 2d functions ««1
 """    signed_area(polygon)
 
 Computes **twice** the signed area inside a polygon.
@@ -166,8 +212,6 @@ function loop_depths(parent)
 	end
 	return depth
 end
-	
-
 """    convex_hull_list(points)
 Returns the convex hull of the points, as a list of their indices.
 The hull is given in ccw order, starting at the first point in lex ordering.
@@ -202,8 +246,7 @@ function convex_hull_list(points)
 	pop!(hull) # the starting vertex is there twice
 	return hull
 end
-
-# 3d functions
+# 3. 3d functions ««1
 """    project2d(axis, vector)
 
 Given an axis ±1,2,3 computed by `main_axis`, computes
@@ -288,4 +331,5 @@ function triangulate_convex_face(points; direction=nothing)
 	append!(faces, (hull[1], hull[k], hull[k+1]) for k in 2:length(hull)-1)
 	return faces # a no-op but more readable
 end
+# »»1
 end # module PlanarGeometry

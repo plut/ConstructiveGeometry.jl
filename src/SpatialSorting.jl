@@ -4,13 +4,13 @@
 This module provides a way to compute intersections among a set of boxes.
 The following functions are provided (not exported):
 
- * `intersections(boxes)`: returns the set of all indexes of
-   intersecting pairs of boxes in   the list.
- * `t = tree(boxes)`: returns a bounded volume hierarchy
+ * `intersections(boxes)`: an iterator over all pairs of indices
+   of intersecting boxes.
+ * `t = tree(boxes; position)`: returns a bounded volume hierarchy
    computed from the given boxes.
- * `search(tree, box)`: returns the vector of indices of those `boxes`
+ * `search(tree, box)`: returns an iterator over indices of those `boxes`
    which intersect the `box` parameter.
- * `duplicates(points, ε)`: returns the set of all indexes of pairs of
+ * `duplicates(points, ε)`: iterates over all indexes of pairs of
    ε-duplicate points.
  * `inclusions(points, boxes, ε)`
 
@@ -82,10 +82,9 @@ end
 	return _argmax_fast(hi - lo)
 end
 
-"""   BoxTree{J,B}
+"""   BoxTree
 
-A tree describing a bounded volume hierarchy, using boxes of type `B`
-and indices of type `J`.
+A tree describing a bounded volume hierarchy.
 
 The hierarchy is represented using a complete binary tree:
 inner node `k` contains its children `2k` and `2k+1`.
@@ -93,33 +92,37 @@ If the boxes associated to two inner nodes do not intersect,
 then neither can any of their children. In addition, the tree is balanced.
 
 In addition, a `leaf` table stores the leaf permutation.
+
+The first `n-1` indices hold inner nodes, then the last `n` indices
+hold the leaves.
 """
-struct BoxTree{J<:Integer,B}
-	box::Vector{B}
-	leaf::Vector{J} # permutation of the leaves
+struct BoxTree{X<:AbstractVector{<:Integer}, Y}
+	perm::X # permutation of the leaves
+	box::Y
 	firstleaf::Int # precomputation: last level is incomplete
-	@inline function BoxTree{J,B}(::UndefInitializer, n) where{J<:Integer,B}
-		@assert(n ≥ 0, "Invalid leaf count")
-		m = n < 2 ? n : prevpow(2, n-1) << 1
-		new{J,B}(Vector{B}(undef, max(0, 2n-1)), collect(one(J):J(n)), m)
-	end
+	@inline BoxTree(perm::AbstractVector{<:Integer}, box::AbstractVector) =
+		new{typeof(perm),typeof(box)}(perm, box, firstleaf(length(perm)))
 end
-@inline nleaves(t::BoxTree{J}) where{J} = J(length(t.leaf))
+@inline firstleaf(n::Int) = n < 2 ? n : prevpow(2, n-1) << 1
+@inline indextype(::Type{<:BoxTree{V}}) where{V} = eltype(V)
+@inline indextype(t::BoxTree) = indextype(typeof(t))
+@inline nleaves(t::BoxTree) = indextype(t)(length(t.perm))
 
 "Maps index into heap to original index"
 @inline function to_leaf(t::BoxTree, i::Integer)
 	d = t.firstleaf
-	return t.leaf[i ≥ d ? i - d + 1 : i - d + 1 + nleaves(t)]
+	return t.perm[i ≥ d ? i - d + 1 : i - d + 1 + nleaves(t)]
 end
 
-"counts the number of leaves in the subtree below node `i`."
+#  "counts the number of leaves in the subtree below node `i`."
+"counts the number of leaves in a tree with `n` nodes, below node `i`."
 @inline function subtree_nleaves(t::BoxTree, i::Int)
 	n = nleaves(t)
 	# number of levels between `i` and the leaves:
-	levels = leading_zeros(i) - leading_zeros(t.firstleaf)
-	# the subtree starts as (i<<levels), and should be (1<<levels) wide;
-	start = i << levels
-	span = 1 << levels
+	height = leading_zeros(i) - leading_zeros(t.firstleaf)
+	# the subtree starts as (i<<height), and should be (1<<height) wide;
+	start = i << height
+	span = 1 << height
 	# but leaves after lastleaf (=2n-1) should be *raised* by one level,
 	# i.e. replaced by their *parent*. This is the count of leaves at bottom:
 	bottom = clamp(2*n - start, 0, span)
@@ -136,137 +139,175 @@ end
 Builds a tree representing the spatial disposition of the boxes.
 """
 tree(boxes; kw...) = tree(Int32, boxes; kw...)
-function tree(::Type{J}, boxes; position = position) where{J<:Integer}
-	Base.require_one_based_indexing(boxes)
-	n = length(boxes)
+function tree(::Type{J}, itr; position::F = position) where{J<:Integer,F}
+	if Base.IteratorSize(itr) isa Base.SizeUnknown
+		boxes = collect(itr)
+		n = length(boxes)
+		n > 1 && Base._growbeg!(boxes, n-1)
+	else
+		n = length(itr)
+		boxes = Vector{Base.@default_eltype(itr)}(undef, max(0, 2n-1))
+		n > 0 && copyto!(view(boxes, n:(2n-1)), itr)
+	end
 	n ≤ typemax(J) || throw(OverflowError("number of boxes ($n) exceeds typemax($J)"))
-	tree = BoxTree{J,eltype(boxes)}(undef, n)
-	iszero(n) && return tree
+	tree = BoxTree(collect(J(1):J(n)), boxes)
+	n ≤ 1 && return tree
+	leaves = view(boxes, n:(2n-1))
 
-	if n > 1
-		# `interval[k]` is the range of leaves accessed by inner node `k`
-		points = position.(boxes)
-		start = 1
-		@inbounds for i in 1:(n-1)
-			# at the start of a new level, the subtree restarts from the left:
-			ispow2(i) && (start = 1)
-			nleaves = subtree_nleaves(tree, i)
-			subtree = view(tree.leaf, start:(start+nleaves-1))
-			axis = largest_spread_coord(view(points, subtree))
-			partialsort!(subtree, leftcount(length(subtree)); by=i->points[i][axis])
-			start+= nleaves
+	# `interval[k]` is the range of leaves accessed by inner node `k`
+	points = position.(leaves)
+	start = 1
+	@inbounds for i in 1:(n-1)
+		# at the start of a new level, the subtree restarts from the left:
+		ispow2(i) && (start = 1)
+		nleaves = subtree_nleaves(tree, i)
+		subtree = view(tree.perm, start:(start+nleaves-1))
+		axis = largest_spread_coord(view(points, subtree))
+		partialsort!(subtree, leftcount(length(subtree)); by=i->points[i][axis])
+		start+= nleaves
+	end
+	# rearrange the leaves in the order matching the computed permutation
+	# i.e. leaves[i] = orig[to_leaf(tree, n-1+i)]
+	@inbounds for start in 1:n
+		# follow the permutation cycle starting at `start`, unless it is
+		# already visited (which is marked with a minus sign):
+		tree.perm[start] < 0 && continue
+		i = start; save = leaves[start]
+		while true # follow the cycle
+			next = abs(to_leaf(tree, n - 1 + i))
+			tree.perm[i] = -tree.perm[i] # mark as visited
+			next == start && break
+			leaves[i] = leaves[next]
+			i = next
 		end
+		leaves[i] = save
 	end
-	@inbounds for i in n:2n-1
-		tree.box[i] = boxes[to_leaf(tree, i)]
-	end
+	tree.perm.= .- tree.perm
+				
 	@inbounds for i in n-1:-1:1
-		tree.box[i] = merge(tree.box[2i], tree.box[2i+1])
+		boxes[i] = merge(boxes[2i], boxes[2i+1])
 	end
 	return tree
 end
 
-"""    search!(found, tree, box, todo)
+"""    BoxIntersections{S,B1,B2}
+An iterator over all the intersections between one or two `BoxTree` structures.
+The boolean parameter `S` makes it ignore all intersections in the diagonal
+(i.e. when intersecting a struct with itself)."""
+struct BoxIntersections{S,B1,B2}
+	left::B1
+	right::B2
+	stack::Vector{NTuple{2,Int}}
+end
+Base.IteratorSize(::Type{<:BoxIntersections}) = Base.SizeUnknown()
+Base.eltype(::Type{<:BoxIntersections{S,B1,B2}}) where{S,B1,B2} =
+	Tuple{indextype(B1),indextype(B2)}
 
-Fills `found` with the indices in `tree` which intersect `box`.
-`todo` is an optional already-allocated stack; it is left empty.
-"""
-function search!(found, tree::BoxTree{J}, box,
-		todo = sizehint!(Int[], 64)) where{J<:Integer}
-	@assert(found !== todo, "found, todo must be distinct buffers")
-	empty!(found)
-	empty!(todo)
-	n = nleaves(tree)
-	iszero(n) && return found
-	push!(todo, one(J))
-	while !isempty(todo)
-		i = pop!(todo)
-		while intersects(tree.box[i], box)
-			if i ≥ n # this is a leaf:
-				push!(found, to_leaf(tree, i))
-				break
-			else # this is an inner node. we descend left, pushing right on the stack
-				push!(todo, 2i+1)
-				i = 2i
+@inline intersections(t::BoxTree; stack = NTuple{2,Int}[]) =
+	BoxIntersections{true,typeof(t),typeof(t)}(t, t, stack)
+@inline intersections(t1::BoxTree, t2::BoxTree; stack = NTuple{2,Int}[]) =
+	BoxIntersections{false,typeof(t1),typeof(t2)}(t1, t2, stack)
+
+Base.@propagate_inbounds intersects(pairs::BoxIntersections, i, j) =
+	intersects(pairs.left.box[i], pairs.right.box[j])
+Base.@propagate_inbounds check!(pairs::BoxIntersections, i, j) =
+	intersects(pairs, i, j) && push!(pairs.stack, (i, j))
+function Base.iterate(inter::BoxIntersections{S}) where{S}
+	empty!(inter.stack)
+	if !S && (nleaves(inter.left) > 0) && (nleaves(inter.right) > 0)
+		@inbounds check!(inter, 1, 1)
+	end
+	return iterate(inter, 1)
+end
+function Base.iterate(inter::BoxIntersections{S}, root) where{S}
+	# if self-intersection: search for two intersecting leaves with last
+	# common ancestor `root`; one must be left, the other right.
+	# This forces `root ∈ 1:n-1`.
+	# if not self-intersection: `root` is ignored.
+	m, n = nleaves(inter.left), nleaves(inter.right)
+	while true
+		if !isempty(inter.stack)
+			i, j = pop!(inter.stack)
+		elseif S && root < m
+			i, j = 2root, 2root+1
+			root+= 1
+			@inbounds intersects(inter, i, j) || continue
+		else
+			# empty stack:
+			# if this is a self-intersection, *or* if we visited all n-1 inner
+			# nodes, then we are finished.
+			return nothing
+		end
+		while true
+			if i < m
+				if j < n
+					# check the descendent inter, if possible
+					@inbounds check!(inter, 2i+1, 2j)
+					@inbounds check!(inter, 2i, 2j+1)
+					@inbounds check!(inter, 2i+1, 2j+1)
+					i, j = 2i, 2j
+				else
+					@inbounds check!(inter, 2i+1, j)
+					i = 2i
+				end
+			elseif j < n
+				@inbounds check!(inter, i, 2j+1)
+				j = 2j
+			else
+				u, v = to_leaf(inter.left, i),to_leaf(inter.right, j)
+				return (S ? minmax(u, v) : (u, v)), root
 			end
+			@inbounds intersects(inter, i, j) || break
 		end
 	end
-	return found
 end
+
 """    SpatialSorting.search(tree, box)
-Returns a vector of all indices of leaves which intersect the `box`."""
-search(tree::BoxTree{J}, box) where{J<:Integer} = search!(J[], tree, box)
+Iterator over all indices of leaves which intersect the given box."""
+function search(tree::BoxTree, box; stack = NTuple{2,Int}[])
+	bonsai = BoxTree(SVector{1}(true), SVector{1}(box))
+	# don't use broadcasting `first.(...)`, which would allocate:
+	Iterators.map(first, intersections(tree, bonsai; stack))
+end
 
 """    SpatialSorting.intersections([T = Int32,] boxes)
 The set of all non-empty intersection of the boxes,
 as a `Vector` of pairs of unordered indices.
 Complexity is quasi-linear in the number of boxes,
 but also depends on the number of intersecting pairs. """
-intersections(boxes) = intersections(Int32, boxes)
-function intersections(::Type{J}, boxes) where{J<:Integer}
-	result = NTuple{2,J}[]
-	n = length(boxes)
-	n < 2 && return result
-	t = tree(J, boxes)
-	todo = sizehint!(NTuple{2,Int}[], 128)
-	@inline check!(i, j) =
-		@inbounds intersects(t.box[i], t.box[j]) && push!(todo, (i, j))
-	@inbounds for root in 1:n-1
-		check!(2root, 2root+1)
-		while !isempty(todo)
-			a, b = pop!(todo)
-			if a < n
-				if b < n
-					check!(2a, 2b)
-					check!(2a+1, 2b)
-					check!(2a+1, 2b+1)
-					check!(2a, 2b+1)
-				else
-					check!(2a, b)
-					check!(2a+1, b)
-				end
-			elseif b < n
-				check!(a, 2b)
-				check!(a, 2b+1)
-			else
-				push!(result, minmax(to_leaf(t, a), to_leaf(t, b)))
-			end
-		end
-	end
-	return result
-end
+@inline intersections(boxes; kw...) = intersections(Int32, boxes; kw...)
+@inline intersections(J::Type{<:Integer}, boxes; stack=NTuple{2,Int}[], kw...)=
+	intersections(tree(J, boxes; kw...); stack)
 
+@inline intersections(boxes1, boxes2; kw...) =
+	intersections(Int32, boxes1, boxes2; kw...)
+@inline intersections(J::Type{<:Integer}, boxes1, boxes2;
+		stack=NTuple{2,Int}[], kw...)=
+	intersections(tree(J, boxes1; kw...), tree(J, boxes2; kw...); stack)
+
+@inline pointtree(J::Type{<:Integer}, points, ε) =
+	tree(J, (let q = typeof(ε).(p); Box(q, q .+ ε) end for p in points);
+		position = min)
 """   SpatialSorting.duplicates(points, ε)
 The pairs of indices (i,j) such that ‖p[i]-p[j]‖∞ ≤ ε.
 """
 duplicates(points, ε = false) = duplicates(Int32, points, ε)
 function duplicates(::Type{J}, points, ε = false) where{J<:Integer}
 	T = promote_type(eltype(eltype(points)), eltype(ε))
-	εT = T(ε)
-	boxes = [let q = T.(p); Box(q, q .+ εT) end for p in points]
-	return intersections(J, boxes)
+	return intersections(pointtree(J, points, T(ε)))
 end
 
 """    SpatialSorting.inclusions(points, boxes, ε)
 Indices (i, j) such that `point[i] ∈ box[j]`.
 """
-inclusions(boxes, points, ε = false) = inclusions(Int32, boxes, points, ε)
+inclusions(points, boxes, ε = false) = inclusions(Int32, points, boxes, ε)
 function inclusions(::Type{J}, points, boxes, ε) where{J<:Integer}
-	result = NTuple{2,J}[]
-	(isempty(points) || isempty(boxes)) && return result
 	T = promote_type(eltype(eltype(eltype(boxes))),
 		eltype(eltype(points)), typeof(ε))
-	t = tree(J, boxes)
 	εT = T(ε)
-	found = J[]
-	todo = sizehint!(Int[], 64)
-	@inbounds for (i, p) in pairs(points)
-		pT = T.(p)
-		for j in search!(found, t, Box(pT .- εT, pT .+ εT), todo)
-			push!(result, (J(i), j))
-		end
-	end
-	return result
+	tree1 = pointtree(J, points, εT)
+	tree2 = tree(J, (Box(T.(b.min), T.(b.max) .+ εT) for b in boxes))
+	return intersections(tree1, tree2)
 end
 
 function print_tree(io::IO, t::BoxTree, i=1)

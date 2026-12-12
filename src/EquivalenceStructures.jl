@@ -330,7 +330,7 @@ Builds classes on `1:n` from the given `relation`,
 including singleton elements.
 """
 equivalence_structure(n::Integer, relation) =
-	equivalence_structure_flat(n, collect(Iterators.flatten(relation)))
+	equivalence_structure_flat(n, Iterators.flatten(relation))
 """    equivalence_structure(relation)
 Builds classes including only the elements which appear
 anywhere in the relation.
@@ -338,7 +338,7 @@ anywhere in the relation.
 function equivalence_structure(relation)
 	# FIXME: used to be a `reinterpret` instead:
 	rel_flat = collect(Iterators.flatten(relation))
-	names, idx = uniquenames(collect(rel_flat))
+	names, idx = uniquenames(rel_flat)
 	eqv = equivalence_structure_flat(length(names), idx)
 	return EquivalenceStructure(names, eqv.class_idx, eqv.class)
 end

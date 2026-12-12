@@ -317,4 +317,6 @@ end
 include("clipper-offsets.jl")
 include("named-indices.jl")
 include("equivalence.jl")
-
+include("hulls.jl")
+include("spatial.jl")
+include("treaps.jl")
