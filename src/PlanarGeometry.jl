@@ -8,16 +8,53 @@ using ..SpatialSorting
 using StaticArrays
 using FixedPointNumbers
 
-# 1. Elementary functions ««1
+#««1 Wide multiplication
 """    wide_mul(x, y)
 
-Computes the area, widening the type if needed (for integer-based types)."""
+Computes the product, widening the type if needed (for integer-based types)."""
 @inline wide_mul(x::T, y::T) where{T<:Integer} = widen(x) * widen(y)
 @inline wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
 @inline function wide_mul(x::Fixed{T,M}, y::Fixed{T,N}) where{T<:Integer, M, N}
 	W = widen(T)
 	reinterpret(Fixed{W,M+N}, W(reinterpret(T, x)) * W(reinterpret(T, y)))
 end
+@inline wide_div(a::Integer, b::Integer) = div(a, b, RoundNearest)
+@inline wide_div(a::AbstractFloat, b::AbstractFloat) = a / b
+@inline function wide_div(a::Fixed{T,M}, b::Fixed{U,N}) where{T,U,M,N}
+	W = promote_type(T,U)
+	reinterpret(Fixed{W,M-N},
+		div(W(reinterpret(a)), W(reinterpret(b)), RoundNearest))
+end
+
+#««1 PowerOfTwo
+struct PowerOfTwo{T} <: Real
+	log::T
+end
+Base.log2(::PowerOfTwo{Val{N}}) where{N} = N
+Base.log2(ε::PowerOfTwo{<:Integer}) = ε.log
+(T::Type{<:Integer})(ε::PowerOfTwo) = one(T) << log2(ε)
+(::Type{Fixed{T,N}})(ε::PowerOfTwo) where{T,N} =
+	reinterpret(Fixed{T,N}, T(ε << Val(N)))
+(T::Type{<:AbstractFloat})(ε::PowerOfTwo) = ldexp(one(T), log2(ε))
+
+Base.promote_rule(::Type{<:PowerOfTwo},
+	T::Type{<:Union{AbstractFloat,Integer,Fixed}}) = T
+
+Base.:(<<)(::PowerOfTwo{Val{N}}, ::Val{S}) where{N,S} =
+	PowerOfTwo(Val(N+S))
+Base.:(<<)(ε::PowerOfTwo{<:Integer}, ::Val{S}) where{S} =
+	PowerOfTwo(log2(ε) + S)
+
+Base.:*(::PowerOfTwo{Val{M}}, ::PowerOfTwo{Val{N}}) where{M,N} =
+	PowerOfTwo(Val(M+N))
+Base.:*(a::PowerOfTwo, b::PowerOfTwo) = PowerOfTwo(log2(a) + log2(b))
+Base.:*(a::PowerOfTwo, x::Integer) = x << log2(a)
+Base.:*(a::PowerOfTwo, x::Fixed) = reinterpret(typeof(x), a * reinterpret(x))
+Base.:*(a::PowerOfTwo, x::AbstractFloat) = ldexp(x, log2(a))
+Base.:*(x::Union{Integer,Fixed,AbstractFloat}, a::PowerOfTwo) = a*x
+Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
+
+#««1 Planar primitives
 
 "det2([T,] u, v): two-dimensional determinant of vectors u, v"
 @inline det2(u, v) = wide_mul(u[1],v[2]) - wide_mul(u[2], v[1])
@@ -88,7 +125,7 @@ rounded to 0 when smaller than 8*machine-ε.
 	orient_snap(p-q, p, q)
 end
 
-# 2. 2d functions ««1
+#««1 2d functions
 """    signed_area(polygon)
 
 Computes **twice** the signed area inside a polygon.
@@ -203,7 +240,7 @@ function convex_hull_list(points)
 	pop!(hull) # the starting vertex is there twice
 	return hull
 end
-# 3. 3d functions ««1
+#««1 3d functions
 """    project2d(axis, vector)
 
 Given an axis ±1,2,3 computed by `main_axis`, computes

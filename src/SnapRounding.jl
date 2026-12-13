@@ -5,7 +5,7 @@ module SnapRounding
 using StaticArrays
 using FixedPointNumbers
 using ..EquivalenceStructures
-using ..PlanarGeometry: det2, orient2, uniquesort!, wide_mul
+using ..PlanarGeometry: det2, orient2, uniquesort!, wide_mul, PowerOfTwo
 using ..SpatialSorting: Box, intersections
 
 # Elementary types and functions ««1
@@ -15,24 +15,6 @@ using ..SpatialSorting: Box, intersections
 #  @inline snap(x::T, ε::T) where{T<:Fixed} =
 #  	reinterpret(T, snap(reinterpret(x), reinterpret(ε)))
 #  @inline snap(x::T, ε::T) where{T<:AbstractFloat} = round(x/(2ε)) * (2ε)
-
-struct PowerOfTwo{T} <: Real
-	log::T
-end
-@inline Base.log2(::PowerOfTwo{Val{N}}) where{N} = N
-@inline Base.log2(ε::PowerOfTwo{<:Integer}) = ε.log
-@inline (T::Type{<:Integer})(ε::PowerOfTwo) = one(T) << log2(ε)
-@inline (::Type{Fixed{T,N}})(ε::PowerOfTwo) where{T,N} =
-	reinterpret(Fixed{T,N}, T(ε << Val(N)))
-@inline (T::Type{<:AbstractFloat})(ε::PowerOfTwo) = ldexp(one(T), log2(ε))
-
-Base.promote_rule(::Type{<:PowerOfTwo},
-	T::Type{<:Union{AbstractFloat,Integer,Fixed}}) = T
-
-@inline Base.:(<<)(::PowerOfTwo{Val{N}}, ::Val{S}) where{N,S} =
-	PowerOfTwo(Val(N+S))
-@inline Base.:(<<)(ε::PowerOfTwo{<:Integer}, ::Val{S}) where{S} =
-	PowerOfTwo(log2(ε) + S)
 
 """    snap(x, ε)
 Rounds `x` to a multiple `2m ε`, returning `m`."""
