@@ -376,16 +376,20 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
 
 	return @match_signs((db1, db2, db3), (b1, b2, b3), (v1, v2, v3), tol = ε,
 	begin
-		"000" => error("unreachable")
 		"+++" => IntersectionData{6, typeof(a1)}()
 		"0--" => swap!(inter_touch(b1, v1, a, labels_a, normalA, ε))
 		"0+-" => swap!(inter_arrow((b1, b2, b3), (v1, v2, v3), (db1, db2, db3),
 										a, labels_a, normalA, ε))
 		"+00" => swap!(inter_border((b2, b3), (v2, v3), a, labels_a, normalA, ε))
-		"+--" => inter_crossing(a, labels_a, dist_a,
-			(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), ε)
-		"-++" => inter_crossing((a1, a3, a2), (u1, u3, u2), (da1, da3, da2),
-			(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), ε)
+		# FIXME: flip
+		"+--" => begin
+			a_oriented = flip ? (a1, a3, a2) : a
+			u_oriented = flip ? (u1, u3, u2) : (u1, u2, u3)
+			da_oriented = flip ? (da1, da3, da2) : dist_a
+			inter_crossing(a_oriented, u_oriented, da_oriented,
+				(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), ε)
+		end
+		"000" => error("unreachable")
 	end)
 end
 """    inter_crossing

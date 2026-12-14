@@ -196,23 +196,24 @@ end
 Builds a tree representing the spatial disposition of the boxes.
 """
 tree(boxes; kw...) = tree(Int32, boxes; kw...)
-function tree(::Type{J}, itr; position::F = center) where{J<:Integer,F}
-	if Base.IteratorSize(itr) isa Base.SizeUnknown
-		boxes = collect(itr)
-		n = length(boxes)
-		n > 1 && Base._growbeg!(boxes, n-1)
+function tree(J::Type{<:Integer}, itr; position::F = center) where{F}
+	# `src` is an indexable, known-sixe version of `itr`,
+	# avoiding allocation if at all possible:
+	if Base.IteratorSize(itr) isa Base.SizeUnknown || !applicable(getindex,itr,1)
+		src = collect(itr)
 	else
-		n = length(itr)
-		boxes = Vector{Base.@default_eltype(itr)}(undef, max(0, 2n-1))
-		n > 0 && copyto!(view(boxes, n:(2n-1)), itr)
+		src = itr
 	end
-	n ≤ typemax(J) || throw(OverflowError("number of boxes ($n) exceeds typemax($J)"))
+	n = length(src)
+	n ≤ typemax(J) ||
+		throw(OverflowError("number of boxes ($n) exceeds typemax($J)"))
+	boxes = similar(src, max(0, 2n-1))
 	tree = BoxTree(collect(J(1):J(n)), boxes)
-	n ≤ 1 && return tree
-	leaves = view(boxes, n:(2n-1))
-
-	# `interval[k]` is the range of leaves accessed by inner node `k`
-	points = position.(leaves)
+	if n ≤ 1
+		(n == 1) && (@inbounds boxes[1] = src[1])
+		return tree
+	end
+	points = position.(src)
 	start = 1
 	@inbounds for i in 1:(n-1)
 		# at the start of a new level, the subtree restarts from the left:
@@ -226,9 +227,13 @@ function tree(::Type{J}, itr; position::F = center) where{J<:Integer,F}
 	end
 	# rearrange the leaves in the order matching the computed permutation
 	# i.e. leaves[i] = orig[to_leaf(tree, n-1+i)]
-	@inbounds stable_permute!(leaves, tree.perm;
-		getperm = let tree=tree, n=n; (_, i)->to_leaf(tree, n - 1 + i) end)
-				
+	@inbounds for i in 1:n
+		boxes[n - 1 + i] = src[to_leaf(tree, n - 1 + i)]
+	end
+
+	# Merge boxes bottom-up
+	# Note that this is O(n) since we already know the tree, whereas using
+	# this instead of `largest_spread_coord` would be O(n log n).
 	@inbounds for i in n-1:-1:1
 		boxes[i] = merge(boxes[2i], boxes[2i+1])
 	end
