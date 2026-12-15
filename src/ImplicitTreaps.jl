@@ -3,7 +3,6 @@
 """
 module ImplicitTreaps
 using Random
-using Accessors
 
 export ImplicitTreap
 
@@ -129,22 +128,21 @@ end
 	@inbounds begin
 		n = t.nodes[i]
 		w = one(J) + subtreesize(t, n.left) + subtreesize(t, n.right)
-		@inbounds (n = t.nodes[i]; @reset n.size = w; t.nodes[i] = n)
-#  		t.nodes[i] = @set n.size = w
+		t.nodes[i] = typeof(n)(n.left, n.right, w, n.priority)
 	end
 	return J(i)
 end
 
 "Sets i.left = child, returns i."
 @inline function setleft!(t::ImplicitTreap, i, child)
-#  	@inbounds t.nodes[i] = @set t.nodes[i].left = child
-	@inbounds (n = t.nodes[i]; @reset n.left = child; t.nodes[i] = n)
+	@inbounds n = t.nodes[i]
+	@inbounds t.nodes[i] = typeof(n)(child, n.right, n.size, n.priority)
 	return recount!(t, i)
 end
 "Sets i.right = child, returns i."
 @inline function setright!(t::ImplicitTreap, i, child)
-#  	@inbounds t.nodes[i] = @set t.nodes[i].right = child
-	@inbounds (n = t.nodes[i]; @reset n.right = child; t.nodes[i] = n)
+	@inbounds n = t.nodes[i]
+	@inbounds t.nodes[i] = typeof(n)(n.left, child, n.size, n.priority)
 	return recount!(t, i)
 end
 

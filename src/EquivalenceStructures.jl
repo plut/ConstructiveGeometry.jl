@@ -20,6 +20,7 @@ The `class` list will stop at `maplen` if this is provided.
 """
 uniquenames(list; kw...) = uniquenames(Int32, list; kw...)
 function uniquenames(J::Type{<:Integer}, list; maplen = length(list))
+	0 ≤ maplen ≤ length(list) || throw(ArgumentError("invalid map length"))
 	isempty(list) && return (empty(list), J[])
 	perm = sortperm(list)
 	names = sizehint!(similar(list, 0), length(list))
@@ -124,8 +125,8 @@ struct LevelStructure{J,L} <: AbstractUnionFind
 	treesize::Vector{J}
 	level::Vector{L}
 	# TODO: allow more flexibility in the payload type
-  LevelStructure{J, L}(n::Integer) where {J<:Integer, L} = (@assert n ≥ 0;
-    new{J, L}(collect(one(J):J(n)), ones(J, n), zeros(L, n)))
+	LevelStructure{J, L}(n::Integer) where {J<:Integer, L} = (@assert n ≥ 0;
+		new{J, L}(collect(one(J):J(n)), ones(J, n), zeros(L, n)))
 end
 LevelStructure{J}(n::Integer) where {J<:Integer} = LevelStructure{J, J}(n)
 LevelStructure(n::J) where {J<:Integer} = LevelStructure{J, J}(n)
@@ -204,12 +205,14 @@ function try_connect!(u::LevelStructure, i1, i2, δ)
 	if r1 == r2 # both already have the same root
 		return d2 - d1 == δ
 	end
+	# Convert the offset before changing the forest. An inexact
+	# conversion must leave the two components separate.
 	if u.treesize[r1] < u.treesize[r2]
-		u.parent[r1] = r2; u.treesize[r2]+= u.treesize[r1]
 		u.level[r1] = d2 - d1 - δ
+		u.parent[r1] = r2; u.treesize[r2]+= u.treesize[r1]
 	else
-		u.parent[r2] = r1; u.treesize[r1]+= u.treesize[r2]
 		u.level[r2] = d1 - d2 + δ
+		u.parent[r2] = r1; u.treesize[r1]+= u.treesize[r2]
 	end
 	return true
 end
@@ -295,7 +298,7 @@ end
 	(r.eqv.elements[first(r.eqv.class[i])] for i ∈ r.eqv.class_idx)
 @inline Base.pairs(r::Representatives) = r
 @inline Base.getindex(r::Representatives, x) = representative(r.eqv, x)
-@inline Base.eltype(::Type{Representatives{V}}) where{V} =
+@inline Base.eltype(::Type{Representatives{J,V}}) where{J,V} =
 	Pair{eltype(V), eltype(V)}
 function Base.iterate(r::Representatives, i = 1)
 	i > length(r) && return nothing
