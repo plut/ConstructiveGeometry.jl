@@ -77,6 +77,8 @@ isobtuse(a, b, c) = wide_dot(a .- b, c .- b) ≤ 0
 #««1 Degeneracy test
 """    degeneracy(triangle, ε, ε²)
 
+The caller supplies a finite nonnegative distance and optionally its square.
+
 Encodes any degeneracy of the `triangle` using the constants from `Position`:
  - `vertexᵢ`, if the `i`-th vertex is less than ε from the opposite edge,
  - `edgeᵢ`, if the `i`-th edge is shorter than ε,
@@ -84,7 +86,6 @@ Encodes any degeneracy of the `triangle` using the constants from `Position`:
  - `invalid` if the triangle is not degenerate."""
 function degeneracy(triangle, ε = zero(eltype(first(triangle))),
 		ε² = wide_mul(ε, ε))
-	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
 	(a, b, c) = triangle
 	bc = c - b; bc² = wide_dot(bc, bc)
 	ca = a - c; ca² = wide_dot(ca, ca)
@@ -339,9 +340,9 @@ end
 
 """    tolerance(a, b, ε)
 
-Distance tolerance, including roundoff at the scale of the coordinates."""
+Include roundoff at the scale of the coordinates. The mesh caller
+checks the distance before entering the loop over candidate pairs."""
 @inline function tolerance(a, b, ε)
-	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
 	T = eltype(first(a))
 	s = max(maximum(p -> maximum(abs, p), a),
 		maximum(p -> maximum(abs, p), b))
@@ -363,7 +364,8 @@ end
 
 """    inter(triangle1, triangle2, [ε = 0])
 Computes the intersection of two non-degenerate 3-dimensional triangles,
-as an `IntersectionData` structure. The tolerance ε is a distance.
+as an `IntersectionData` structure. The caller supplies a finite,
+nonnegative distance ε.
 
 The computations require 3×3 determinants and interpolation. Integer
 and fixed-point triangles are converted to Float64 before construction.

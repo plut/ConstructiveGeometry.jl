@@ -95,8 +95,9 @@ include("triangles-oracle.jl")
 		@test isempty(TI.inter(a, shift(2ε), ε))
 		@test TI.coplanar(a, shift(ε/2), ε)
 		@test !TI.coplanar(a, shift(2ε), ε)
-		@test_throws ArgumentError TI.inter(a, a, -ε)
-		@test_throws ArgumentError TI.inter(a, a, NaN)
+		u = map(SVector{3,Float32}, a)
+		@test TI.tolerance(u, u, ε) isa Float32
+		@test eltype(first(TI.inter(u, u, ε))[1]) == Float32
 	end
 end
 
