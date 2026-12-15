@@ -431,6 +431,19 @@ end
 const compose_predicate = compose
 
 # Partial assignments ««1
+# To see what changed between two solids, use
+#     intersect(highlight(:red, old), highlight(:green, new))
+# The viewer subtracts the common part from each highlight. This shows
+# old \ new in red and new \ old in green. XOR alone loses the distinction
+# between removed and added material. Each predicate still returns one Bool.
+#
+# If we ever need both pieces of a cut (A \ B and A ∩ B), their predicates
+# could share one refinement and the same membership queries. Prune a patch
+# only when every result is unchanged across it for all common completions.
+# For up to eight outputs, pack the resolved results in one UInt8 per side.
+# before & ~after selects the outputs that keep the patch's orientation,
+# after & ~before those that reverse it.
+
 function prune_changed(p, before, after, complete)
 	complete || return false
 	return (p(IndexedBits(before))::Bool) == (p(IndexedBits(after))::Bool)
