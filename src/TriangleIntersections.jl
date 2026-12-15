@@ -99,10 +99,12 @@ function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
 	end
 	# Only the vertex opposite the longest edge is guaranteed to
 	# project onto the segment, even when all three are collinear.
-	n = wide_cross(ab, bc)
-	lengths = (bc², ca², ab²)
+	# Both quantities have degree two. Squaring the cross product
+	# would require a second widening for fixed-point coordinates.
+	n∞ = maximum(abs, wide_cross(ab, bc))
+	lengths = map(d -> maximum(abs, d), (bc, ca, ab))
 	i = argmax(lengths)
-	wide_dot(n, n) ≤ ε² * lengths[i] && return Constants.vertices[i]
+	n∞ ≤ ε * lengths[i] && return Constants.vertices[i]
 	return Constants.invalid # not degenerate
 end
 
@@ -327,6 +329,12 @@ function inter_segment2_triangle2(seg, labels_seg, tri, labels_tri, ε)
 end
 
 #««1 Triangle intersections
+@inline function floating_triangles(a, b)
+	T = promote_type(eltype(first(a)), eltype(first(b)))
+	P = SVector{3, T <: AbstractFloat ? T : Float64}
+	return map(P, a), map(P, b)
+end
+
 """    tolerance(a, b, ε)
 
 Distance tolerance, including roundoff at the scale of the coordinates."""
@@ -346,6 +354,7 @@ end
 
 "Are the vertices of each triangle in the plane of the other?"
 @inline function coplanar(a, b, ε = 0)
+	a, b = floating_triangles(a, b)
 	δ = tolerance(a, b, ε)
 	return on_plane(a, b, δ) && on_plane(b, a, δ)
 end
@@ -354,13 +363,15 @@ end
 Computes the intersection of two non-degenerate 3-dimensional triangles,
 as an `IntersectionData` structure. The tolerance ε is a distance.
 
-The computations require some 3×3 determinants;
-call this function only with points on float coordinates.
+The computations require 3×3 determinants and interpolation. Integer
+and fixed-point triangles are converted to Float64 before construction.
+The caller rounds new vertices when storing them in the mesh.
 
 Loosely inspired by
 [Devillers, Guigue, _Faster triangle-triangle intersection tests_;
  https://hal.inria.fr/inria-00072100/document]."""
 function inter(a, b, ε = zero(eltype(eltype(a))))
+	a, b = floating_triangles(a, b)
 	ε = tolerance(a, b, ε)
 	a1, a2, a3 = a
 	b1, b2, b3 = b
