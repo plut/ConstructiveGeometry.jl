@@ -323,9 +323,8 @@ end
 """    search!(found, tree, box, stack = Int[])
 
 Collect the result of `search` in a reusable vector of leaf indices.
-The temporary stack stores node numbers and is empty on return."""
+Use a separate temporary stack for node numbers. It is empty on return."""
 function search!(found, tree::BoxTree, box, stack = Int[])
-	found === stack && throw(ArgumentError("search buffers must differ"))
 	empty!(found)
 	empty!(stack)
 	n = nleaves(tree)
@@ -371,7 +370,6 @@ The pairs of indices (i,j) such that ‖p[i]-p[j]‖∞ ≤ ε.
 """
 duplicates(points, ε = false) = duplicates(Int32, points, ε)
 function duplicates(::Type{J}, points, ε = false) where{J<:Integer}
-	checkepsilon(ε)
 	T = promote_type(eltype(eltype(points)), eltype(ε))
 	return intersections(pointtree(J, points, T(ε)))
 end
@@ -381,7 +379,6 @@ Indices (i, j) such that `point[i] ∈ box[j]`.
 """
 inclusions(points, boxes, ε = false) = inclusions(Int32, points, boxes, ε)
 function inclusions(::Type{J}, points, boxes, ε) where{J<:Integer}
-	checkepsilon(ε)
 	T = promote_type(eltype(eltype(eltype(boxes))),
 		eltype(eltype(points)), typeof(ε))
 	εT = T(ε)

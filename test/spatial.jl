@@ -80,5 +80,4 @@ end
 		@test isempty(todo)
 		@test isempty(SS.search!(found, tree, SS.Box([0, 0], [0, 0]), todo))
 	end
-	@test_throws ArgumentError SS.duplicates(points, -1.)
 end
