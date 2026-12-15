@@ -67,3 +67,18 @@ end
 		@test collect(SS.duplicates([T[0,0],T[eps(T),0]],0.001)) == [(1,2)]
 	end
 end
+
+@testset "Typed search with reused traversal buffers" begin
+	points = [[i, i] for i in 1:8]
+	boxes = [SS.Box(p, p) for p in points]
+	query = SS.Box([2, 1], [6, 8])
+	for J in (Int32, Int64)
+		tree = SS.tree(J, boxes)
+		found, todo = J[17], Int[99]
+		@test SS.search!(found, tree, query, todo) === found
+		@test found == collect(SS.search(tree, query))
+		@test isempty(todo)
+		@test isempty(SS.search!(found, tree, SS.Box([0, 0], [0, 0]), todo))
+	end
+	@test_throws ArgumentError SS.duplicates(points, -1.)
+end

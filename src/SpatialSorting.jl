@@ -320,9 +320,32 @@ function search(tree::BoxTree, box; stack = NTuple{2,Int}[])
 	Iterators.map(first, intersections(tree, bonsai; stack))
 end
 
+"""    search!(found, tree, box, stack = Int[])
+
+Collect the result of `search` in a reusable vector of leaf indices.
+The temporary stack stores node numbers and is empty on return."""
+function search!(found, tree::BoxTree, box, stack = Int[])
+	found === stack && throw(ArgumentError("search buffers must differ"))
+	empty!(found)
+	empty!(stack)
+	n = nleaves(tree)
+	iszero(n) && return found
+	push!(stack, 1)
+	while !isempty(stack)
+		i = pop!(stack)
+		intersects(tree.box[i], box) || continue
+		if i ≥ n
+			push!(found, to_leaf(tree, i))
+		else
+			push!(stack, 2i+1, 2i)
+		end
+	end
+	return found
+end
+
 """    SpatialSorting.intersections([T = Int32,] boxes)
 The set of all non-empty intersection of the boxes,
-as a `Vector` of pairs of unordered indices.
+as an iterator of pairs of indices.
 Complexity is quasi-linear in the number of boxes,
 but also depends on the number of intersecting pairs. """
 @inline intersections(boxes; kw...) = intersections(Int32, boxes; kw...)
@@ -336,6 +359,10 @@ but also depends on the number of intersecting pairs. """
 	intersections(tree(J, boxes1; position = pos1),
 		tree(J, boxes2; position = pos2); stack)
 
+@inline function checkepsilon(ε)
+	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
+	return ε
+end
 @inline pointtree(J::Type{<:Integer}, points, ε=zero(eltype(eltype(points))))=
 	tree(J, (let q = typeof(ε).(p); Box(q, q .+ ε) end for p in points);
 		position = min)
@@ -344,6 +371,7 @@ The pairs of indices (i,j) such that ‖p[i]-p[j]‖∞ ≤ ε.
 """
 duplicates(points, ε = false) = duplicates(Int32, points, ε)
 function duplicates(::Type{J}, points, ε = false) where{J<:Integer}
+	checkepsilon(ε)
 	T = promote_type(eltype(eltype(points)), eltype(ε))
 	return intersections(pointtree(J, points, T(ε)))
 end
@@ -353,6 +381,7 @@ Indices (i, j) such that `point[i] ∈ box[j]`.
 """
 inclusions(points, boxes, ε = false) = inclusions(Int32, points, boxes, ε)
 function inclusions(::Type{J}, points, boxes, ε) where{J<:Integer}
+	checkepsilon(ε)
 	T = promote_type(eltype(eltype(eltype(boxes))),
 		eltype(eltype(points)), typeof(ε))
 	εT = T(ε)

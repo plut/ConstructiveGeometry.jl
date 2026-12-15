@@ -166,7 +166,7 @@ function hotpixels(J::Type{<:Integer}, vertices, edges; stack = NTuple{2,Int}[])
 	hot = copy(vertices)
 	# append all segment intersections:
 	boxes = edge_bboxes(vertices, edges)
-	@inbounds for (i, j) in intersections(boxes; stack)
+	@inbounds for (i, j) in intersections(J, boxes; stack)
 		a1, b1 = edges[i]
 		a2, b2 = edges[j]
 		# remove touching edges:
@@ -193,7 +193,8 @@ tracechains(vertices, edges, pixels; kw...) =
 	segboxes = edge_bboxes(vertices, edges, ε)
 	pixboxes = (Box(p, p .+ ε) for p in pixels)
 	chains = [sizehint!(J[], 2) for _ in edges]
-	@inbounds for (i, j) in intersections(segboxes, pixboxes; pos2 = min, stack)
+	@inbounds for (i, j) in intersections(J, segboxes, pixboxes;
+			pos2 = min, stack)
 			a, b = edges[i]
 			seg = Segment(vertices[a], vertices[b])
 			intersects(seg, Pixel(pixels[j], ε)) && push!(chains[i], J(j))
