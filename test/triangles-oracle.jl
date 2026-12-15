@@ -1,4 +1,9 @@
 # Independent exact candidate enumeration, for small integer triangles only.
+using Test, StaticArrays, LinearAlgebra
+if !isdefined(@__MODULE__, :TriangleIntersections)
+	include(joinpath(@__DIR__, "..", "src", "TriangleIntersections.jl"))
+	const TI = TriangleIntersections
+end
 using Random
 rdet(a, b) = a[1]*b[2]-a[2]*b[1]
 rvec(p) = Rational{BigInt}.(collect(p))

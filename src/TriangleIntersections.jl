@@ -261,17 +261,26 @@ macro match_signs(etc...)
 	return build(1, expr2, "")
 end
 #««1 2d intersections
-"""    inter_segment2_halfplane(s::IntersectionData, (p, q), l)
+@inline function edge_tolerance(a, b, c, ε)
+	# Each signed subarea divided by the double area is a barycentric
+	# coordinate. If two are small, their sum times the diameter bounds
+	# the distance to the common vertex, even at a very acute angle.
+	# At least one coordinate exceeds 1/4, so we never set all three bits.
+	diameter = max(norm(b-a, Inf), norm(c-b, Inf), norm(a-c, Inf))
+	return abs(orient2(a, b, c)) * min(ε / (2diameter), oftype(diameter, .25))
+end
+
+"""    inter_segment2_halfplane(s::IntersectionData, (p, q), l, ε)
 
 Intersects `s` with the closed half-plane defined by `det(p,q,x) ≥ 0`,
-using the edge label `l` for the line `(p, q)`.
+using the edge label `l` for the line `(p, q)` and the determinant
+tolerance `ε` from `edge_tolerance`.
 The incoming segment is stored in a 0-2 point `IntersectionData`.
 """
 function inter_segment2_halfplane(it::IntersectionData, halfplane, l, ε=0)
 	(b1, b2) = halfplane
 	isempty(it) && return it
 	X = typeof(it)
-	ε *= norm(b2 - b1)
 	@inbounds (a1, (u1, v1)) = it[1]
 	d1 = orient2(b1, b2, a1)
 	if length(it) == 1
@@ -310,9 +319,10 @@ function inter_segment2_triangle2(seg, labels_seg, tri, labels_tri, ε)
 	it0 = IntersectionData{2,typeof(a1)}(
 		a1 => (u1, Constants.interior),
 		a2 => (u2, Constants.interior))
-	it1 = inter_segment2_halfplane(it0, (b2, b3), v2 & v3, ε)
-	it2 = inter_segment2_halfplane(it1, (b3, b1), v3 & v1, ε)
-	it3 = inter_segment2_halfplane(it2, (b1, b2), v1 & v2, ε)
+	δ = edge_tolerance(b1, b2, b3, ε)
+	it1 = inter_segment2_halfplane(it0, (b2, b3), v2 & v3, δ)
+	it2 = inter_segment2_halfplane(it1, (b3, b1), v3 & v1, δ)
+	it3 = inter_segment2_halfplane(it2, (b1, b2), v1 & v2, δ)
 	return it3
 end
 
@@ -497,25 +507,22 @@ function inter_touch(a1, u1, (b1, b2, b3), labels_b, normalB, ε)
 
 	pa1 = proj(a1)
 	(pb1, pb2, pb3) = proj.((b1, b2, b3))
-	# A signed area divided by the edge length is a distance.
+	δ = edge_tolerance(pb1, pb2, pb3, ε)
 	d12 = orient2(pb1, pb2, pa1)
-	δ12 = ε * norm(pb2 - pb1)
-	d12 < -δ12 && return X()
+	d12 < -δ && return X()
 	d23 = orient2(pb2, pb3, pa1)
-	δ23 = ε * norm(pb3 - pb2)
-	d23 < -δ23 && return X()
+	d23 < -δ && return X()
 	d31 = orient2(pb3, pb1, pa1)
-	δ31 = ε * norm(pb1 - pb3)
-	d31 < -δ31 && return X()
+	d31 < -δ && return X()
 
-	if d12 ≤ δ12
-		d23 ≤ δ23 && return X(a1 => (u1, v2))
-		d31 ≤ δ31 && return X(a1 => (u1, v1))
+	if d12 ≤ δ
+		d23 ≤ δ && return X(a1 => (u1, v2))
+		d31 ≤ δ && return X(a1 => (u1, v1))
 		return X(a1 => (u1, v1 & v2))
-	elseif d23 ≤ δ23
-		d31 ≤ δ31 && return X(a1 => (u1, v3))
+	elseif d23 ≤ δ
+		d31 ≤ δ && return X(a1 => (u1, v3))
 		return X(a1 => (u1, v2 & v3))
-	elseif d31 ≤ δ31
+	elseif d31 ≤ δ
 		return X(a1 => (u1, v3 & v1))
 	end
 	return X(a1 => (u1, Constants.interior))
@@ -592,23 +599,24 @@ function inter_triangle2((a1, a2, a3), labels_a, (b1, b2, b3),
 		a1 => (u1, Constants.interior),
 		a2 => (u2, Constants.interior),
 		a3 => (u3, Constants.interior))
-	poly1 = inter_polygon2_halfplane(poly0, (b2, b3), v2 & v3, ε)
-	poly2 = inter_polygon2_halfplane(poly1, (b3, b1), v3 & v1, ε)
-	poly3 = inter_polygon2_halfplane(poly2, (b1, b2), v1 & v2, ε)
+	δ = edge_tolerance(b1, b2, b3, ε)
+	poly1 = inter_polygon2_halfplane(poly0, (b2, b3), v2 & v3, δ)
+	poly2 = inter_polygon2_halfplane(poly1, (b3, b1), v3 & v1, δ)
+	poly3 = inter_polygon2_halfplane(poly2, (b1, b2), v1 & v2, δ)
 	return poly3
 end
 """    inter_polygon2_halfplane(poly::IntersectionData{6, P}, (b1, b2), l, ε)
 
 Clips a convex polygon `poly` (up to 6 vertices)
 against the closed half-plane `orient2(b1, b2, x) ≥ 0`;
-`l` is the edge label for the line `(b1b2)`.
+`l` is the edge label for the line `(b1b2)` and `ε` is the determinant
+tolerance from `edge_tolerance`.
 """
 function inter_polygon2_halfplane(poly::IntersectionData{6}, (b1, b2), l, ε)
 	X = typeof(poly)
 	n = length(poly)
 	n == 0 && return X()
 	n ≤ 2 && return inter_segment2_halfplane(poly, (b1, b2), l, ε)
-	ε *= norm(b2 - b1)
 
 	out = X()
 	@inbounds begin

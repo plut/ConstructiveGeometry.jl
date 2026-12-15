@@ -14,6 +14,7 @@ using FixedPointNumbers
 Computes the product, widening the type if needed (for integer-based types)."""
 @inline wide_mul(x::T, y::T) where{T<:Integer} = widen(x) * widen(y)
 @inline wide_mul(x::T, y::T) where{T<:AbstractFloat} = x*y
+@inline wide_mul(x::T, y::T) where{T<:Rational} = x*y
 @inline function wide_mul(x::Fixed{T,M}, y::Fixed{T,N}) where{T<:Integer, M, N}
 	W = widen(T)
 	reinterpret(Fixed{W,M+N}, W(reinterpret(T, x)) * W(reinterpret(T, y)))
@@ -57,11 +58,11 @@ Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
 #««1 Planar primitives
 
 "det2([T,] u, v): two-dimensional determinant of vectors u, v"
-@inline det2(u, v) = wide_mul(u[1],v[2]) - wide_mul(u[2], v[1])
+@inline det2(u, v) = wide_mul(u[1], v[2]) - wide_mul(u[2], v[1])
 #  @inline det2(T::Type{<:Number}, u, v) =
 #  	det2(convert.(T, (u[1], u[2])), convert.(T, (v[1], v[2])))
 "det2(a,b,c): two-dimensional determinant of vectors (ab⃗), (ac⃗)"
-@inline det2(a, b, c) = det2(b-a, c-a)
+@inline det2(a, b, c) = det2(b .- a, c .- a)
 #  @inline det2(T::Type{<:Number}, a, b, c) =
 #  	det2(convert.(T, (a[1], a[2])), convert.(T, (b[1], b[2])),
 #  		convert.(T, (c[1], c[2])))
@@ -107,7 +108,7 @@ end
 
 """    orient_snap(d, p, q)
 Snap test for almost-collinear vectors."""
-@inline orient_snap(d::Union{Fixed,Integer}, _, _) = d
+@inline orient_snap(d::Union{Fixed,Integer,Rational}, _, _) = d
 @inline orient_snap(d::T, p, q) where{T<:AbstractFloat} =
 	abs(d) ≤ 8*eps(T)*(abs(p) + abs(q)) ? zero(T) : d
 """    orient2(a, b, c)

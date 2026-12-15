@@ -99,3 +99,33 @@ include("triangles-oracle.jl")
 		@test_throws ArgumentError TI.inter(a, a, NaN)
 	end
 end
+
+@testset "Overlapping edge tolerances" begin
+	# The centroid is within one unit of all three supporting lines.
+	# A segment, a polygon and a point can each meet the triangle there.
+	b = (SA[0., 0., 0.], SA[3., 0., 0.], SA[0., 3., 0.])
+	p, h = SA[1., 1., 0.], SA[0., 0., 4.]
+	for q in (b, circshift(b, 1), circshift(b, 2)),
+			a in ((p, b[2], p+h), (p, b[2], b[3]), (p, b[2]+h, b[3]+h))
+		hit = TI.inter(a, q, 1.)
+		@test (p, (TC.vertex1, TC.interior)) in hit
+	end
+end
+
+@testset "A point near both sides of a thin triangle" begin
+	# Both long edges pass within ε of p. Their common vertex is a
+	# whole unit away, so snapping the contact to that vertex is wrong.
+	a = (SA[0., 0., 0.], SA[8., 0., 0.], SA[8., 1/8, 0.])
+	p = SA[1., 1/128, 0.]
+	b = (p, SA[1., 0., 1.], SA[2., 0., 1.])
+	for t in (a, circshift(a, 1), circshift(a, 2)), ε in (1/64, 1/1024)
+		@test only(TI.inter(b, t, ε)) == (p, (TC.vertex1, TC.interior))
+	end
+end
+
+@testset "Coplanarity across a change of dominant axis" begin
+	a = (SA[.084, .264, .652], SA[.591, .839, -.430], SA[.808, .785, -.593])
+	b = (SA[.659, .237, .104], SA[.078, .437, .485], SA[.807, .281, -.088])
+	@test @inferred TI.coplanar(a, b, .001)
+	@test length(TI.inter(a, b, .001)) == 4
+end
