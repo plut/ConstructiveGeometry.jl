@@ -82,7 +82,8 @@ Encodes any degeneracy of the `triangle` using the constants from `Position`:
  - `edgeᵢ`, if the `i`-th edge is shorter than ε,
  - `interior` if at least two edges are shorter than ε,
  - `invalid` if the triangle is not degenerate."""
-function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
+function degeneracy(triangle, ε = zero(eltype(first(triangle))),
+		ε² = wide_mul(ε, ε))
 	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
 	(a, b, c) = triangle
 	bc = c - b; bc² = wide_dot(bc, bc)
@@ -104,7 +105,8 @@ function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
 	n∞ = maximum(abs, wide_cross(ab, bc))
 	lengths = map(d -> maximum(abs, d), (bc, ca, ab))
 	i = argmax(lengths)
-	n∞ ≤ ε * lengths[i] && return Constants.vertices[i]
+	# Keep both sides on the same squared grid for fixed inputs.
+	n∞ ≤ wide_mul(promote(ε, lengths[i])...) && return Constants.vertices[i]
 	return Constants.invalid # not degenerate
 end
 

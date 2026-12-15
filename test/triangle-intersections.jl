@@ -137,6 +137,13 @@ using FixedPointNumbers: Fixed
 		b = (T[1, 0, -1], T[1, 0, 1], T[1, 3, 0])
 		u, v = map(SVector{3,T}, a), map(SVector{3,T}, b)
 		@test TI.degeneracy(u) == TC.invalid
+		# The area here is a quarter of one grid step. Rounding the
+		# comparison threshold to the input grid would make it zero.
+		ε = eps(T)
+		short = (zero(first(u)), SVector{3,T}(1/4, 0, 0),
+			SVector{3,T}(1/8, ε, 0))
+		@test TI.degeneracy(short) == TC.invalid
+		@test TI.degeneracy(short, ε) == TC.vertex3
 		@test TI.coplanar(u, u)
 		cut = @inferred TI.inter(u, v)
 		@test eltype(first(cut)[1]) == Float64
