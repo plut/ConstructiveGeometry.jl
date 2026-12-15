@@ -11,7 +11,7 @@ The triangles vertices may be of any type supporting indexation,
 `cross`, and `dot`, and interaction with the `Projector` type."""
 module TriangleIntersections
 using LinearAlgebra
-using ..PlanarGeometry
+using ..PlanarGeometry: det2, orient2, wide_cross, wide_dot, wide_div, wide_mul
 using ..Projectors
 using StaticArrays
 
@@ -46,7 +46,7 @@ end
 @inline index(a::Position) = Integer(a) ≤ 3 ? Integer(a) : 7-Integer(a)
 @inline index(a::Position, ::typeof(isvertex)) = 6-Integer(a)+Integer(a)>>2
 @inline index(a::Position, ::typeof(isedge)) = Integer(a)-Integer(a)>>2
-@inline same_edge(a::Position, b::Position) = !iszero(a&b)
+@inline same_edge(a::Position, b::Position) = (a & b) != interior
 const vertices = (vertex1, vertex2, vertex3)
 const vertices_flip = (vertex1, vertex3, vertex2)
 end # module Constants
@@ -97,11 +97,12 @@ function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
 	elseif ca² ≤ ε²
 		return Constants.edge31
 	end
-	n∞ = maximum(abs, wide_cross(ab, bc)) # this has degree 2
-
-	n∞ ≤ ε * maximum(abs, bc) && return Constants.vertex1 # a ∈ ]bc[
-	n∞ ≤ ε * maximum(abs, ca) && return Constants.vertex2
-	n∞ ≤ ε * maximum(abs, ab) && return Constants.vertex3
+	# Only the vertex opposite the longest edge is guaranteed to
+	# project onto the segment, even when all three are collinear.
+	n = wide_cross(ab, bc)
+	lengths = (bc², ca², ab²)
+	i = argmax(lengths)
+	wide_dot(n, n) ≤ ε² * lengths[i] && return Constants.vertices[i]
 	return Constants.invalid # not degenerate
 end
 
@@ -120,10 +121,11 @@ mutable struct IntersectionData{N,P} <: AbstractVector{Tuple{P,NTuple{2,Position
 	points::MVector{N,P}
 	label::MVector{N,NTuple{2,Position}}
 	IntersectionData{N,P}(::UndefInitializer, npoints::Integer) where{N,P} =
-		new{N,P}(npoints, undef, undef)
-	IntersectionData{N,P}(points::AbstractVector,
-		label::AbstractVector) where{N,P} = new{N,P}(length(points), points, label)
+		new{N,P}(npoints, MVector{N,P}(undef),
+			MVector{N,NTuple{2,Position}}(undef))
 end
+IntersectionData{N,P}(points::AbstractVector, label::AbstractVector) where{N,P} =
+	IntersectionData{N,P}(length(points), points, label)
 IntersectionData{N,P}() where{N,P} = IntersectionData{N,P}(undef, 0)
 function IntersectionData{N,P}(n::Integer, points, types) where{N,P}
 	r = IntersectionData{N,P}(undef, n)
@@ -217,10 +219,13 @@ macro match_signs(etc...)
 	neg = Dict('+'=>'-','-'=>'+','0'=>'0')
 	function bind_arm(body, turn, flip)
 		bindings = [:($(esc(:turn)) = $turn), :($(esc(:flip)) = $flip)]
-		if !iszero(turn) # in julia, a `let x = x` fails because unitialized
-			for t in triples, i in (1,2,3)
-				j = mod1(i + turn, 3)
-				push!(bindings, :($(esc(t[i])) = $(esc(t[j]))))
+		if !iszero(turn)
+			# Bind each triple simultaneously. Sequential let bindings
+			# would read back an already rotated element.
+			for t in triples
+				lhs = Expr(:tuple, t...)
+				rhs = Expr(:tuple, (t[mod1(i + turn, 3)] for i in 1:3)...)
+				push!(bindings, esc(:($lhs = $rhs)))
 			end
 		end
 		return Expr(:let, Expr(:block, bindings...), esc(body))
@@ -265,7 +270,8 @@ The incoming segment is stored in a 0-2 point `IntersectionData`.
 function inter_segment2_halfplane(it::IntersectionData, halfplane, l, ε=0)
 	(b1, b2) = halfplane
 	isempty(it) && return it
-	X=typeof(it)
+	X = typeof(it)
+	ε *= norm(b2 - b1)
 	@inbounds (a1, (u1, v1)) = it[1]
 	d1 = orient2(b1, b2, a1)
 	if length(it) == 1
@@ -311,9 +317,32 @@ function inter_segment2_triangle2(seg, labels_seg, tri, labels_tri, ε)
 end
 
 #««1 Triangle intersections
+"""    tolerance(a, b, ε)
+
+Distance tolerance, including roundoff at the scale of the coordinates."""
+@inline function tolerance(a, b, ε)
+	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
+	T = eltype(first(a))
+	s = max(maximum(p -> maximum(abs, p), a),
+		maximum(p -> maximum(abs, p), b))
+	return max(T(ε), 32eps(T) * s)
+end
+
+@inline function on_plane(a, b, ε)
+	n = cross(b[2] - b[1], b[3] - b[1])
+	δ = ε * norm(n)
+	return !iszero(n) && all(p -> abs(dot(n, p - b[1])) ≤ δ, a)
+end
+
+"Are the vertices of each triangle in the plane of the other?"
+@inline function coplanar(a, b, ε = 0)
+	δ = tolerance(a, b, ε)
+	return on_plane(a, b, δ) && on_plane(b, a, δ)
+end
+
 """    inter(triangle1, triangle2, [ε = 0])
-Computes the intersection of two 3-dimensional triangles,
-as a `IntersectionData` structures.
+Computes the intersection of two non-degenerate 3-dimensional triangles,
+as an `IntersectionData` structure. The tolerance ε is a distance.
 
 The computations require some 3×3 determinants;
 call this function only with points on float coordinates.
@@ -322,13 +351,15 @@ Loosely inspired by
 [Devillers, Guigue, _Faster triangle-triangle intersection tests_;
  https://hal.inria.fr/inria-00072100/document]."""
 function inter(a, b, ε = zero(eltype(eltype(a))))
+	ε = tolerance(a, b, ε)
 	a1, a2, a3 = a
 	b1, b2, b3 = b
 	u1, u2, u3 = Constants.vertices # vertices of A
 	labels_b = Constants.vertices
 
 	normalB = cross(b2 - b1, b3 - b1)
-	@assert(norm(normalB, Inf) > ε, "degenerate triangle B")
+	@assert !iszero(normalB) "degenerate triangle B"
+	δ = ε * norm(normalB)
 
 	da1 = dot(normalB, a1 - b1)
 	da2 = dot(normalB, a2 - b1)
@@ -337,7 +368,7 @@ function inter(a, b, ε = zero(eltype(eltype(a))))
 	# Classify A against B's supporting plane
 	# In the cases where this is enough to decide, we return already.
 	# Otherwise (+--), we continue.
-	return @match_signs((da1, da2, da3), (a1, a2, a3), (u1, u2, u3), tol = ε,
+	return @match_signs((da1, da2, da3), (a1, a2, a3), (u1, u2, u3), tol = δ,
 	begin
 		"+++" => IntersectionData{6, typeof(a1)}()
 		"0--" => inter_touch(a1, u1, b, labels_b, normalB, ε)
@@ -369,19 +400,19 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
 	v1, v2, v3 = labels_b
 	# Classify B against A's supporting plane
 	normalA = cross(a2 - a1, a3 - a1)
-	@assert(norm(normalA, Inf) > ε, "degenerate triangle A")
+	@assert !iszero(normalA) "degenerate triangle A"
+	δ = ε * norm(normalA)
 	db1 = dot(normalA, b1 - a1)
 	db2 = dot(normalA, b2 - a1)
 	db3 = dot(normalA, b3 - a1)
 
-	return @match_signs((db1, db2, db3), (b1, b2, b3), (v1, v2, v3), tol = ε,
+	return @match_signs((db1, db2, db3), (b1, b2, b3), (v1, v2, v3), tol = δ,
 	begin
 		"+++" => IntersectionData{6, typeof(a1)}()
 		"0--" => swap!(inter_touch(b1, v1, a, labels_a, normalA, ε))
 		"0+-" => swap!(inter_arrow((b1, b2, b3), (v1, v2, v3), (db1, db2, db3),
 										a, labels_a, normalA, ε))
 		"+00" => swap!(inter_border((b2, b3), (v2, v3), a, labels_a, normalA, ε))
-		# FIXME: flip
 		"+--" => begin
 			a_oriented = flip ? (a1, a3, a2) : a
 			u_oriented = flip ? (u1, u3, u2) : (u1, u2, u3)
@@ -389,7 +420,10 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
 			inter_crossing(a_oriented, u_oriented, da_oriented,
 				(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), ε)
 		end
-		"000" => error("unreachable")
+		# A finite tolerance can put all three vertices of B near A
+		# even though the larger triangle A crosses B's plane.
+		"000" => inter_coplanar(a, b, cross(b2 - b1, b3 - b1), ε,
+			labels_a, labels_b)
 	end)
 end
 """    inter_crossing
@@ -405,14 +439,17 @@ function inter_crossing(a, labels_a, dist_a, b, labels_b, dist_b, ε)
 	(db1, db2, db3) = dist_b
 	X = IntersectionData{6, typeof(a1)}
 
-	# Two quick rejections when the intervals on the line of intersection are disjoint
+	# A signed volume divided by the area of the parallelogram of
+	# the two edge directions is their signed distance.
+	δ(p, q) = ε * norm(cross(p - a1, q - b1))
+	# Reject disjoint intervals on the line of intersection.
 	a1b1a2 = cross(b1 - a1, a2 - a1)
 	da2b2 = dot(a1b1a2, b2 - a1)
-	da2b2 < -ε && return X()
+	da2b2 < -δ(a2, b2) && return X()
 
 	a1b1a3 = cross(b1 - a1, a3 - a1)
 	da3b3 = dot(a1b1a3, b3 - a1)
-	da3b3 > ε && return X()
+	da3b3 > δ(a3, b3) && return X()
 
 	# Edge labels of the four piercing edges
 	A1A2 = u1 & u2; A1A3 = u1 & u3
@@ -428,24 +465,24 @@ function inter_crossing(a, labels_a, dist_a, b, labels_b, dist_b, ε)
 
 	# Devillers–Guigue Fig. 5 symbolic interval-overlap decision tree
 	da2b3 = dot(a1b1a2, b3 - a1)
-	if da2b3 < -ε
-		da2b2 ≤ ε && return X(B2(A1A2))
+	if da2b3 < -δ(a2, b3)
+		da2b2 ≤ δ(a2, b2) && return X(B2(A1A2))
 		da3b2 = dot(a1b1a3, b2 - a1)
-		da3b2 < -ε && return X(A2(Constants.interior), B2(Constants.interior))
-		da3b2 ≤ ε  && return X(A2(Constants.interior), B2(A1A3))
+		da3b2 < -δ(a3, b2) && return X(A2(Constants.interior), B2(Constants.interior))
+		da3b2 ≤ δ(a3, b2)  && return X(A2(Constants.interior), B2(A1A3))
 		return X(A2(Constants.interior), A3(Constants.interior))
-	elseif da2b3 ≤ ε # B3 lies on edge [a1, a2]
+	elseif da2b3 ≤ δ(a2, b3) # B3 lies on edge [a1, a2]
 		da3b2 = dot(a1b1a3, b2 - a1)
-		da3b2 < -ε && return X(B3(A1A2), B2(Constants.interior))
-		da3b2 ≤ ε  && return X(B3(A1A2), B2(A1A3))
+		da3b2 < -δ(a3, b2) && return X(B3(A1A2), B2(Constants.interior))
+		da3b2 ≤ δ(a3, b2)  && return X(B3(A1A2), B2(A1A3))
 		return X(B3(A1A2), A3(Constants.interior))
-	elseif da3b3 < -ε
+	elseif da3b3 < -δ(a3, b3)
 		da3b2 = dot(a1b1a3, b2 - a1)
-		da3b2 < -ε && return X(B3(Constants.interior), B2(Constants.interior))
-		da3b2 ≤ ε  && return X(B3(Constants.interior), B2(A1A3))
+		da3b2 < -δ(a3, b2) && return X(B3(Constants.interior), B2(Constants.interior))
+		da3b2 ≤ δ(a3, b2)  && return X(B3(Constants.interior), B2(A1A3))
 		return X(B3(Constants.interior), A3(Constants.interior))
 	end
-	@assert da3b3 ≤ ε
+	@assert da3b3 ≤ δ(a3, b3)
 	return X(B3(A1A3)) # B3 lies on edge [a1, a3]
 end
 """    inter_touch(a1, u1, b, normalB, ε)
@@ -460,33 +497,25 @@ function inter_touch(a1, u1, (b1, b2, b3), labels_b, normalB, ε)
 
 	pa1 = proj(a1)
 	(pb1, pb2, pb3) = proj.((b1, b2, b3))
-	db = abs(normalB[abs(proj.dir)])
-	@assert det2(pb1, pb2, pb3) ≈ db
+	# A signed area divided by the edge length is a distance.
+	d12 = orient2(pb1, pb2, pa1)
+	δ12 = ε * norm(pb2 - pb1)
+	d12 < -δ12 && return X()
+	d23 = orient2(pb2, pb3, pa1)
+	δ23 = ε * norm(pb3 - pb2)
+	d23 < -δ23 && return X()
+	d31 = orient2(pb3, pb1, pa1)
+	δ31 = ε * norm(pb1 - pb3)
+	d31 < -δ31 && return X()
 
-	d12 = cross(pb2 - pb1, pa1 - pb1)
-	d12 < -ε && return X()
-	d23 = cross(pb3 - pb2, pa1 - pb2)
-	d23 < -ε && return X()
-	d31 = db - d12 - d23
-	@assert abs(d31 - cross(pb1 - pb3, pa1 - pb3)) < 1e-9
-	d31 < -ε && return X()
-
-	if d12 ≤ ε # pa1 ∈ [pb1, pb2]
-		if d23 ≤ ε
-			@assert samepoint(pa1, pb2, ε)
-			return X(a1 => (u1, v2))
-		elseif d31 ≤ ε
-			@assert samepoint(pa1, pb1, ε)
-			return X(a1 => (u1, v1))
-		end
+	if d12 ≤ δ12
+		d23 ≤ δ23 && return X(a1 => (u1, v2))
+		d31 ≤ δ31 && return X(a1 => (u1, v1))
 		return X(a1 => (u1, v1 & v2))
-	elseif d23 ≤ ε # pa1 ∈ ]pb2, pb3]
-		if d31 ≤ ε
-			@assert samepoint(pa1, pb3, ε)
-			return X(a1 => (u1, v3))
-		end
+	elseif d23 ≤ δ23
+		d31 ≤ δ31 && return X(a1 => (u1, v3))
 		return X(a1 => (u1, v2 & v3))
-	elseif d31 ≤ ε
+	elseif d31 ≤ δ31
 		return X(a1 => (u1, v3 & v1))
 	end
 	return X(a1 => (u1, Constants.interior))
@@ -510,7 +539,7 @@ through vertex `a1` (`|da1| ≤ ε`) and the opposite edge `(a2, a3)`."""
 function inter_arrow((a1, a2, a3), (u1, u2, u3), (da1, da2, da3),
 		(b1, b2, b3), labels_b, normalB, ε)
 	proj = Projector(normalB, b1)
-	@assert abs(da1) ≤ ε
+	@assert abs(da1) ≤ ε * norm(normalB)
 
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
 	# Interior of segment (a2, a3) pierces plane B
@@ -534,16 +563,18 @@ function inter_border((a2, a3), (u2, u3), (b1, b2, b3), labels_b, normalB, ε)
 end
 """    inter_coplanar(tri_a, tri_b, normalB, ε)
 Computes intersection when both triangles are coplanar."""
-@inline function inter_coplanar((a1, a2, a3), (b1, b2, b3), normalB, ε)
+@inline function inter_coplanar((a1, a2, a3), (b1, b2, b3), normalB, ε,
+		labels_a = Constants.vertices, labels_b = Constants.vertices)
 	proj = Projector(normalB, b1)
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
 	if orient2(pa1, pa2, pa3) < 0
 		# if the triangles have opposite orientations
-		it = inter_triangle2((pa1, pa3, pa2), Constants.vertices_flip,
-			(pb1, pb2, pb3), ε)
+		u, v, w = labels_a
+		it = inter_triangle2((pa1, pa3, pa2), (u, w, v),
+			(pb1, pb2, pb3), ε, labels_b)
 	else
-		it = inter_triangle2((pa1, pa2, pa3), Constants.vertices,
-			(pb1, pb2, pb3), ε)
+		it = inter_triangle2((pa1, pa2, pa3), labels_a,
+			(pb1, pb2, pb3), ε, labels_b)
 	end
 	return lift(proj, it)
 end
@@ -553,9 +584,9 @@ Computes the intersection polygon (0 to 6 vertices)
 of two counterclockwise 2D triangles.
 """
 function inter_triangle2((a1, a2, a3), labels_a, (b1, b2, b3),
-	ε = zero(eltype(a1)))
+	ε = zero(eltype(a1)), labels_b = Constants.vertices)
 	(u1, u2, u3) = labels_a
-	(v1, v2, v3) = Constants.vertices
+	(v1, v2, v3) = labels_b
 	P = typeof(a1)
 	poly0 = IntersectionData{6, P}(
 		a1 => (u1, Constants.interior),
@@ -577,6 +608,7 @@ function inter_polygon2_halfplane(poly::IntersectionData{6}, (b1, b2), l, ε)
 	n = length(poly)
 	n == 0 && return X()
 	n ≤ 2 && return inter_segment2_halfplane(poly, (b1, b2), l, ε)
+	ε *= norm(b2 - b1)
 
 	out = X()
 	@inbounds begin
