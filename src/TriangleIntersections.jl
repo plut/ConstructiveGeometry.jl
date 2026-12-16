@@ -406,7 +406,7 @@ function inter(a, b, ε = zero(eltype(eltype(a))))
 			b_oriented = flip ? (b1, b3, b2) : b
 			v_oriented = flip ? Constants.vertices_flip : Constants.vertices
 			inter_transverse((a1, a2, a3), (u1, u2, u3), (da1, da2, da3),
-				b_oriented, v_oriented, ε)
+				b_oriented, v_oriented, normalB, ε)
 		end
 		"000" => inter_coplanar((a1, a2, a3), b, normalB, ε)
 	end)
@@ -417,7 +417,7 @@ and `a2, a3` are on the `-` side.
 `uᵢ` are the vertex labels of the triangle A, and `vᵢ` of B;
 they have been permuted to match the vertex orders.
 """
-function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
+function inter_transverse(a, labels_a, dist_a, b, labels_b, normalB, ε)
 	a1, a2, a3 = a
 	u1, u2, u3 = labels_a
 	da1, da2, da3 = dist_a
@@ -442,8 +442,9 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
 			a_oriented = flip ? (a1, a3, a2) : a
 			u_oriented = flip ? (u1, u3, u2) : (u1, u2, u3)
 			da_oriented = flip ? (da1, da3, da2) : dist_a
+			step = ε * normalize(cross(normalA, normalB))
 			inter_crossing(a_oriented, u_oriented, da_oriented,
-				(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), ε)
+				(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), step)
 		end
 		# A finite tolerance can put all three vertices of B near A
 		# even though the larger triangle A crosses B's plane.
@@ -455,7 +456,7 @@ end
 
 Computes the intersection, assuming that `a1` is alone on the `+` side of b,
 and `b1` is alone on the `+` side of `a`."""
-function inter_crossing(a, labels_a, dist_a, b, labels_b, dist_b, ε)
+function inter_crossing(a, labels_a, dist_a, b, labels_b, dist_b, step)
 	(a1, a2, a3) = a
 	(u1, u2, u3) = labels_a
 	(da1, da2, da3) = dist_a
@@ -464,9 +465,10 @@ function inter_crossing(a, labels_a, dist_a, b, labels_b, dist_b, ε)
 	(db1, db2, db3) = dist_b
 	X = IntersectionData{6, typeof(a1)}
 
-	# A signed volume divided by the area of the parallelogram of
-	# the two edge directions is their signed distance.
-	δ(p, q) = ε * norm(cross(p - a1, q - b1))
+	# Compare the two piercing points along the line of intersection.
+	# Moving one by ε along that line changes the signed volume by δ.
+	# The supporting edges can pass much closer elsewhere.
+	δ(p, q) = abs(dot(step, cross(p - a1, q - b1)))
 	# Reject disjoint intervals on the line of intersection.
 	a1b1a2 = cross(b1 - a1, a2 - a1)
 	da2b2 = dot(a1b1a2, b2 - a1)
