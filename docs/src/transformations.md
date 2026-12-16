@@ -4,10 +4,13 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
+import Makie
 using Colors
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 
 All single-object transformations accept three possible syntaxes:
@@ -37,7 +40,7 @@ This form may also be applied to several solids by either wrapping them in a
 ```@docs
 mult_matrix
 ```
-```@repl 0
+```@example 0
 s = mult_matrix([1 0 0;0 1 0;0 .5 1])*cube(10);
 png("mult_matrix1", s); # hide
 ```
@@ -58,7 +61,7 @@ The result of such a transformation is still two-dimensional
 but the information about the embedding will be used when computing
 convex hull or Minkowski sum with a three-dimensional object.
 
-```@repl 0
+```@example 0
 s = hull([30,0,0]+[1 0 0;0 1 0;.5 0 0]*circle(20), [0,0,30]);
 png("embed_2d_3d", s); # hide
 ```
@@ -72,7 +75,7 @@ translate
 ```@docs
 scale
 ```
-```@repl 0
+```@example 0
 s = [1,1.5,2]*sphere(50);
 png("scaled_sphere", s); # hide
 ```
@@ -84,7 +87,7 @@ rotate
 Angles are in degrees by default.
 Angles in radians are supported through the use of `Unitful.rad`.
 
-```@repl 0
+```@example 0
 s = rotate(30)*square(20);
 png("rotate", s); # hide
 ```
@@ -117,7 +120,7 @@ is derived from the `atol` and `rtol` parameters,
 and upper bounded by the optional `maxgrid` parameter
 (if this is different from zero).
 
-```@repl 0
+```@example 0
 s1 = offset(10)*[square(100,50), square(50,100)];
 s2 = offset(3)*cube(30);
 png("offset_L", s1); # hide
@@ -128,7 +131,7 @@ png("offset_cube", s2); # hide
 ```@docs
 opening
 ```
-```@repl 0
+```@example 0
 s = opening(10)*[square(100,50), square(50,100)];
 png("opening", s); # hide
 ```
@@ -136,7 +139,7 @@ png("opening", s); # hide
 ```@docs
 closing
 ```
-```@repl 0
+```@example 0
 s = closing(10)*[square(100,50), square(50,100)];
 png("closing", s); # hide
 ```
@@ -147,7 +150,7 @@ png("closing", s); # hide
 ```@docs
 prism
 ```
-```@repl 0
+```@example 0
 s1 = prism(10)*[square(10,5), square(5,15)];
 png("prism", s1); # hide
 s2 = prism(20, twist=45, scale=.8)*[square(10,5), square(5,15)];
@@ -159,7 +162,7 @@ png("prism_twist", s2); # hide
 ```@docs
 revolution
 ```
-```@repl 0
+```@example 0
 s1 = revolution(245)*[square(10,5), square(5,15)];
 png("revolution", s1); # hide
 s2 = revolution(720, slide=30)*translate([10,0])*square(5);
@@ -177,7 +180,7 @@ see [Number of vertices of circles](@ref circle_vertices).
 ### Conical extrusion
 The `cone` function may also be used as an operator
 to build a cone out of an arbitrary shape:
-```@repl 0
+```@example 0
 s = cone([1,2,3])*square(5);
 png("cone_pyramid", s); # hide
 ```
@@ -191,13 +194,13 @@ sweep
 
 A swept surface is similar to a (closed) path extrusion:
 
-```@repl 0
+```@example 0
 s = sweep(square(50))*circle(5);
 png("swept_circle", s); # hide
 ```
 ![example: a circle swept along a square](swept_circle.png)
 
-```@repl 0
+```@example 0
 f(t) =([ cospi(t) -sinpi(t) 0;sinpi(t) cospi(t) 0;0 0 1],[0 0 10*t]);
 s = sweep(f; nsteps=100,maxgrid=100)*cube(20);
 png("swept_cube", s); # hide
@@ -209,7 +212,7 @@ png("swept_cube", s); # hide
 path_extrude
 ```
 
-```@repl 0
+```@example 0
 s = path_extrude([[[0,0.],[3,0],[5,1]]])*(square(10)-([1,2]+square([6,5])));
 png("path_extrude", s); # hide
 ```
@@ -219,7 +222,7 @@ png("path_extrude", s); # hide
 ```@docs
 deform
 ```
-```@repl 0
+```@example 0
 s1 = deform(p->p/(3+p[1]))*cube(5);
 s2 = deform(p->p/sqrt(1+p[1]))*cube(5);
 png("homographic_cube", s1); # hide
@@ -233,7 +236,7 @@ png("nonlinear_cube", s2); # hide
 ```@docs
 wrap
 ```
-```@repl 0
+```@example 0
 s = wrap(3)*cube(5);
 png("wrapped_cube", s); # hide
 ```
@@ -250,7 +253,7 @@ decimate
 ```@docs
 loop_subdivide
 ```
-```@repl 0
+```@example 0
 s = loop_subdivide(4)*cube(20);
 png("loop_subdivide", s); # hide
 ```
@@ -265,7 +268,7 @@ refine
 ```@docs
 color
 ```
-```@repl 0
+```@example 0
 green, red = colorant"green", colorant"red"
 s = union(green * cube(10), [10,0,0]+red*sphere(10));
 png("color", s); # hide
@@ -276,7 +279,7 @@ png("color", s); # hide
 ```@docs
 highlight
 ```
-```@repl 0
+```@example 0
 s = intersect(green % cube(10), red % ([10,0,0]+sphere(10)));
 png("highlight", s); # hide
 ```
@@ -296,7 +299,7 @@ and (invertible) affine transformations. For other transformations:
 ```@docs
 randomcolor
 ```
-```@repl 0
+```@example 0
 s = randomcolor()*sphere(5);
 png("randomcolor", s); # hide
 ```

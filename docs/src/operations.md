@@ -4,9 +4,12 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import Makie
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 
 ## Boolean operations
@@ -15,14 +18,14 @@ png(name, s) = save(name*".png", Makie.plot(s));
 ```@docs
 union(::AbstractGeometry,::AbstractGeometry)
 ```
-```@repl 0
+```@example 0
 s = union(cube(50), sphere(50)); # equivalently: cube(50) ∪ sphere(50)
 png("union", s); # hide
 ```
 ![example: union of a sphere and a cube](union.png)
 
 N-ary union may be performed in this way:
-```@repl 0
+```@example 0
 s = union(([0,10i]+square(5) for i in 1:5)...); # equivalently: ⋃(([0,10i]+square(5) for i in 1:5)...)
 png("n-union", s); # hide
 ```
@@ -30,7 +33,7 @@ png("n-union", s); # hide
 ```@docs
 intersect(::AbstractGeometry{D},::AbstractGeometry{D}) where{D}
 ```
-```@repl 0
+```@example 0
 s = intersect(cube(50), sphere(50)); # equivalently: cube(50) ∩ sphere(50)
 png("intersection", s); # hide
 ```
@@ -38,7 +41,7 @@ png("intersection", s); # hide
 ```@docs
 setdiff(::AbstractGeometry{D},::AbstractGeometry{D}) where{D}
 ```
-```@repl 0
+```@example 0
 s = setdiff(cube(50), [50,0,0]+sphere(50)); # equivalently: cube(50) - sphere(50)
 png("setdiff", s); # hide
 ```
@@ -79,7 +82,7 @@ display(union(square(1),union(),circle(1)))
 ```@docs
 hull
 ```
-```@repl 0
+```@example 0
 s = hull(cube(50), [50,0,0]+sphere(50));
 png("hull", s); # hide
 ```
@@ -95,7 +98,7 @@ See [Three-dimensional embeddings of two-dimensional objects](@ref embed).
 ```@docs
 minkowski
 ```
-```@repl 0
+```@example 0
 c = cube(10);
 s1 = minkowski(square(50), circle(20));
 s2 = minkowski(c, cube(20,1,1));
@@ -132,7 +135,7 @@ situation back to the horizontal plane.
 ```@docs
 slice
 ```
-```@repl 0
+```@example 0
 s = slice()*setdiff(sphere(20),sphere(18));
 png("slice", s); # hide
 ```
@@ -142,7 +145,7 @@ png("slice", s); # hide
 ```@docs
 project
 ```
-```@repl 0
+```@example 0
 s = project()*setdiff(sphere(20),sphere(18));
 png("project", s); # hide
 ```
@@ -152,7 +155,7 @@ png("project", s); # hide
 ```@docs
 half
 ```
-```@repl 0
+```@example 0
 s = half(:bottom)*setdiff(sphere(20),sphere(18));
 png("halfspace", s); # hide
 ```

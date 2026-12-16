@@ -4,9 +4,12 @@ CurrentModule = ConstructiveGeometry
 ```
 ```@setup 0
 using ConstructiveGeometry
-using Makie
-using CairoMakie
-png(name, s) = save(name*".png", Makie.plot(s));
+import Makie
+import CairoMakie
+function png(name, s)
+	CairoMakie.save(name*".png", Makie.plot(s))
+	return nothing
+end
 ```
 
 ## The `mesh` method
