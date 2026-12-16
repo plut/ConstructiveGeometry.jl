@@ -1,9 +1,5 @@
 isdefined(@__MODULE__, :PlanarGeometry) || include("PlanarGeometry.jl")
 isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
-# keeping from new version:
-# 1. handling degenerates triangles,
-# 2. Sutherland-Hodgman 2d polygon clipping for 000 case
-#    (clip_polygon)
 """    TriangleIntersections
 
 Computing the intersection of two 2d or 3d triangles.
@@ -66,7 +62,7 @@ end
 	
 # Predicates
 "are points a and b identical?"
-samepoint(a, b, ε) = sum(abs, a .- b) ≤ ε
+samepoint(a, b, ε) = maximum(abs, a .- b) ≤ ε
 "are 2d points (a, b, c) collinear?"
 collinear2(a, b, c, ε) = abs(det2(a, b, c)) ≤ ε
 "are 3d points (a, b, c) collinear?"
@@ -75,40 +71,38 @@ collinear3(a, b, c, ε) = sum(abs, wide_cross(a .- b, c .- b)) ≤ ε
 isobtuse(a, b, c) = wide_dot(a .- b, c .- b) ≤ 0
 
 #««1 Degeneracy test
-"""    degeneracy(triangle, ε, ε²)
+"""    degeneracy(triangle, ε = 0)
 
-The caller supplies a finite nonnegative distance and optionally its square.
+Measure short edges in the infinity norm. Use the ratio of the largest
+absolute cross product component to the longest edge as an approximate
+height. The caller supplies a finite nonnegative distance ε.
 
-Encodes any degeneracy of the `triangle` using the constants from `Position`:
- - `vertexᵢ`, if the `i`-th vertex is less than ε from the opposite edge,
- - `edgeᵢ`, if the `i`-th edge is shorter than ε,
- - `interior` if at least two edges are shorter than ε,
- - `invalid` if the triangle is not degenerate."""
-function degeneracy(triangle, ε = zero(eltype(first(triangle))),
-		ε² = wide_mul(ε, ε))
-	(a, b, c) = triangle
-	bc = c - b; bc² = wide_dot(bc, bc)
-	ca = a - c; ca² = wide_dot(ca, ca)
-	ab = b - a; ab² = wide_dot(ab, ab)
-	if ab² ≤ ε²
-		(bc² ≤ ε² || ca² ≤ ε²) && return Constants.interior # a ≈ b ≈ c
+Return a `Position`:
+ - `interior` if at least two edges have length ≤ ε,
+ - `edgeᵢ` if only edge i has length ≤ ε,
+ - `vertexᵢ` if the approximate height over edge i is ≤ ε,
+ - `invalid` otherwise."""
+@inline function degeneracy(triangle, ε = zero(eltype(first(triangle))))
+	a, b, c = triangle
+	ab, bc, ca = b - a, c - b, a - c
+	lab, lbc, lca = map(d -> maximum(abs, d), (ab, bc, ca))
+	if lab ≤ ε
+		(lbc ≤ ε || lca ≤ ε) && return Constants.interior # a ≈ b ≈ c
 		return Constants.edge12 # a ≈ b
-	elseif bc² ≤ ε²
-		ca² ≤ ε² && return Constants.interior
+	elseif lbc ≤ ε
+		lca ≤ ε && return Constants.interior
 		return Constants.edge23
-	elseif ca² ≤ ε²
+	elseif lca ≤ ε
 		return Constants.edge31
 	end
-	# Only the vertex opposite the longest edge is guaranteed to
-	# project onto the segment, even when all three are collinear.
-	# Both quantities have degree two. Squaring the cross product
-	# would require a second widening for fixed-point coordinates.
-	n∞ = maximum(abs, wide_cross(ab, bc))
-	lengths = map(d -> maximum(abs, d), (bc, ca, ab))
-	i = argmax(lengths)
-	# Keep both sides on the same squared grid for fixed inputs.
-	n∞ ≤ wide_mul(promote(ε, lengths[i])...) && return Constants.vertices[i]
-	return Constants.invalid # not degenerate
+	lengths = (lbc, lca, lab) # indexed by opposite vertex
+	# Keep both sides on the same squared grid. Squaring the cross
+	# product would require a second widening for fixed-point inputs.
+	limit = wide_mul(promote(ε, maximum(lengths))...)
+	any(x -> abs(x) > limit, wide_cross(ab, bc)) && return Constants.invalid
+	# Only a flat triangle needs the index. Its longest edge joins
+	# the extremes, so the vertex opposite it is the one to split at.
+	return Constants.vertices[argmax(lengths)]
 end
 
 #««1 IntersectionData
@@ -346,12 +340,21 @@ checks the distance before entering the loop over candidate pairs."""
 	T = eltype(first(a))
 	s = max(maximum(p -> maximum(abs, p), a),
 		maximum(p -> maximum(abs, p), b))
+	# A small triangle far from the origin inherits the rounding of its
+	# coordinates. Allow five bits (32 = 2^5) of headroom for differences,
+	# cross products and dot products. This is a heuristic roundoff floor,
+	# not an error bound for nearly singular intersections.
 	return max(T(ε), 32eps(T) * s)
 end
 
+# Moving each coordinate by at most ε changes dot(n, p) by at most
+# ε * sum(abs, n), attained by moving along the signs of n. Thus the
+# infinity distance to a plane uses the 1-norm of its normal.
+@inline plane_tolerance(n, ε) = ε * sum(abs, n)
+
 @inline function on_plane(a, b, ε)
 	n = cross(b[2] - b[1], b[3] - b[1])
-	δ = ε * norm(n)
+	δ = plane_tolerance(n, ε)
 	return !iszero(n) && all(p -> abs(dot(n, p - b[1])) ≤ δ, a)
 end
 
@@ -365,7 +368,7 @@ end
 """    inter(triangle1, triangle2, [ε = 0])
 Computes the intersection of two non-degenerate 3-dimensional triangles,
 as an `IntersectionData` structure. The caller supplies a finite,
-nonnegative distance ε.
+nonnegative distance ε in the infinity norm.
 
 The computations require 3×3 determinants and interpolation. Integer
 and fixed-point triangles are converted to Float64 before construction.
@@ -384,7 +387,7 @@ function inter(a, b, ε = zero(eltype(eltype(a))))
 
 	normalB = cross(b2 - b1, b3 - b1)
 	@assert !iszero(normalB) "degenerate triangle B"
-	δ = ε * norm(normalB)
+	δ = plane_tolerance(normalB, ε)
 
 	da1 = dot(normalB, a1 - b1)
 	da2 = dot(normalB, a2 - b1)
@@ -426,7 +429,7 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, normalB, ε)
 	# Classify B against A's supporting plane
 	normalA = cross(a2 - a1, a3 - a1)
 	@assert !iszero(normalA) "degenerate triangle A"
-	δ = ε * norm(normalA)
+	δ = plane_tolerance(normalA, ε)
 	db1 = dot(normalA, b1 - a1)
 	db2 = dot(normalA, b2 - a1)
 	db3 = dot(normalA, b3 - a1)
@@ -442,7 +445,8 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, normalB, ε)
 			a_oriented = flip ? (a1, a3, a2) : a
 			u_oriented = flip ? (u1, u3, u2) : (u1, u2, u3)
 			da_oriented = flip ? (da1, da3, da2) : dist_a
-			step = ε * normalize(cross(normalA, normalB))
+			d = cross(normalA, normalB)
+			step = (ε / maximum(abs, d)) * d
 			inter_crossing(a_oriented, u_oriented, da_oriented,
 				(b1, b2, b3), (v1, v2, v3), (db1, db2, db3), step)
 		end
@@ -563,7 +567,7 @@ through vertex `a1` (`|da1| ≤ ε`) and the opposite edge `(a2, a3)`."""
 function inter_arrow((a1, a2, a3), (u1, u2, u3), (da1, da2, da3),
 		(b1, b2, b3), labels_b, normalB, ε)
 	proj = Projector(normalB, b1)
-	@assert abs(da1) ≤ ε * norm(normalB)
+	@assert abs(da1) ≤ plane_tolerance(normalB, ε)
 
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
 	# Interior of segment (a2, a3) pierces plane B
@@ -605,7 +609,8 @@ end
 """    inter_triangle2(a, labels_a, b, ε = 0)
 
 Computes the intersection polygon (0 to 6 vertices)
-of two counterclockwise 2D triangles.
+of two counterclockwise 2D triangles by Sutherland–Hodgman clipping.
+Clip A against each of the three interior half-planes of B in turn.
 """
 function inter_triangle2((a1, a2, a3), labels_a, (b1, b2, b3),
 	ε = zero(eltype(a1)), labels_b = Constants.vertices)
