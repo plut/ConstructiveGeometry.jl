@@ -1,4 +1,4 @@
-using BenchmarkTools, Random, StaticArrays, FixedPointNumbers
+using Random, StaticArrays, FixedPointNumbers
 include(joinpath(@__DIR__, "..", "src", "SnapRounding.jl"))
 const SR = SnapRounding
 
@@ -28,7 +28,9 @@ function bench_snapround(n_segs::Int = 10_000; seed::Int = 42)
     println("Input: $(length(pts)) pts, $(length(edges)) edges -> " *
             "Output: $(length(res.points)) hot pixels, $(length(res.edges)) edges")
 
-    @btime SR.snapround($pts, $edges, $ε)
+    samples = [@timed(SR.snapround(pts, edges, ε)) for _ in 1:5]
+    best = minimum(s -> s.time, samples)
+    println((milliseconds = 1000best, bytes = minimum(s -> s.bytes, samples)))
 end
 
 bench_snapround()
