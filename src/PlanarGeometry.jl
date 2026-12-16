@@ -110,16 +110,18 @@ function uniquesort!(list; by=identity)
 end
 
 """    orient_snap(d, p, q)
-Snap test for almost-collinear vectors."""
+Snap test for almost-collinear vectors.
+Cancellation in `p - q` can leave a residual on the scale of
+`eps(T) * (abs(p) + abs(q))`. The factor 8 allows for rounding the
+coordinate differences, products and subtraction. Exact types bypass it."""
 @inline orient_snap(d::Union{Fixed,Integer,Rational}, _, _) = d
 @inline orient_snap(d::T, p, q) where{T<:AbstractFloat} =
 	abs(d) ≤ 8*eps(T)*(abs(p) + abs(q)) ? zero(T) : d
 """    orient2(a, b, c)
 
-Determinant of the triangle (abc); > 0 for counterclockwise,
-rounded to 0 when smaller than 8*machine-ε.
-
-(Shewshuck's primitive).
+Signed double area of (a, b, c), positive for counterclockwise order.
+For floating inputs, `orient_snap` treats near-cancellation as collinearity.
+Use `BasicGeometry.orient2` when the sign must be resolved exactly.
 """
 @inline function orient2(a, b, c)
 	u = (b[1]-a[1], b[2]-a[2])

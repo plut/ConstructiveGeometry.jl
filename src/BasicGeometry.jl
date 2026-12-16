@@ -34,6 +34,9 @@ underflows Float64, return its sign times the least positive Float64."""
 		u, v = xy(Float64, b)-xy(Float64, a), xy(Float64, c)-xy(Float64, a)
 		p, q = u[1]*v[2], u[2]*v[1]
 		d, scale = p-q, abs(p)+abs(q)
+		# Bound cancellation using |p| + |q|. Eight epsilons leave room
+		# for rounding the differences, products and final subtraction.
+		# Below that scale (or near underflow), use the exact sign.
 		if isfinite(scale) && abs(d) > max(floatmin(Float64), 8eps()*scale)
 			return d
 		end
@@ -144,7 +147,7 @@ function convex_hull_list(points, ::Type{I}=Int) where {I<:Integer}
 	return hull
 end
 
-"""Unit normal to the affine least-squares plane of spatial points.
+"""Fit a plane by principal component analysis (orthogonal least squares).
 The eigenvector of the centered covariance with least eigenvalue
 minimizes the sum of squared orthogonal distances. Its sign is arbitrary.
 For collinear inputs the minimizing plane is nonunique."""
