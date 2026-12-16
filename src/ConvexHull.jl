@@ -1,3 +1,5 @@
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+
 module ConvexHull
 using LinearAlgebra
 using StaticArrays
@@ -5,67 +7,10 @@ using StaticArrays
 import Polyhedra # for convex hull
 import GLPK
 
-# module LibTriangle
-# 	using Triangle
-# end
-include("LibTriangle.jl"); using .LibTriangle
+using ..BasicGeometry: det2, convex_hull_list, triangulate_face
 include("Projectors.jl")
 using .Projectors
-# using MiniQhull
 
-# tools««1
-# findextrema««2
-"""
-    findextrema(itr; lt=isless)
-
-Like `findmin`, except that
- - it returns both extrema, as a `NamedTuple`;
- - it accepts an `lt` parameter, like `sort`.
-"""
-function findextrema(itr; lt=isless)
-  p = pairs(itr); y = iterate(p)
-  if y == nothing
-    throw(ArgumentError("collection must be non-empty"))
-  end
-  (mi, m), s = y; (Mi, M) = (mi, m); i = mi
-  while true
-    y = iterate(p, s)
-    y == nothing && break
-    (ai, a), s = y
-    if lt(a, m) m = a; mi = ai; end
-    if lt(M, a) M = a; Mi = ai; end
-  end
-  return (min=(m, mi), max=(M, Mi))
-end
-# determinants««2
-@inline det2(x,y) = x[1]*y[2]-x[2]*y[1]
-@inline det2(x,y,z) = det2(y-x, z-x)
-# triangulations««2
-"""
-    triangulate_face(points; direction, map)
-
-Returns a triangulation of the face (assumed convex; points in any order)
-Optional keyword arguments:
- - `direction` is a normal vector (used for projecting to 2d).
- - `map` is a labeling of points (default is identity map).
- - `convex` is a Val(true) or Val(false).
-
-The triangulation is returned as a vector of StaticVector{3,Int},
-containing the labels of three points of each triangle.
-"""
-function triangulate_face(points::AbstractVector{<:StaticVector{3}};
-		direction::AbstractVector = face_normal(points),
-		map::AbstractVector{<:Integer} = [1:length(points)...],
-		)
-	axis = main_axis(direction)
-	N = length(points)
-	# this common case deserves a shortcut:
-	N == 3 && return [(map[1], map[2], map[3])]
-
-	points2d = [ project2d(axis, p) for p in points ]
-	tri = LibTriangle.triangulation(points2d, map)
-	return [(t[1], t[2], t[3]) for t in tri]
-end
 # Polyhedra interface««1
 @inline polyhedra_lib(T::Type{<:Real}) =
 	Polyhedra.DefaultLibrary{T}(GLPK.Optimizer)
@@ -87,70 +32,6 @@ end
 		h::Polyhedra.HRepElement) = T(h.a, h.β)
 
 # 2d convex hull ««1
-
-
-"""
-    convex_hull_list(points)
-
-Returns the convex hull of the points, as a list of indexes (in direct
-order, starting at a reproducible index in the list of points).
-"""
-function convex_hull_list(points)
-  # Uses Graham scan
-  # In practice this is faster than using `Polyhedra.jl`.
-#   println("points=$points, length=$(length(points))")
-  i0 = findextrema(points;
-    lt=(p,q)->(p[2]<q[2])|| (p[2]==q[2] && p[1]>q[1])).min[2]
-  @inline detp2(i,j,k) = det2(points[[i,j,k]]...)
-	# 1024 is an arbitrary value for detecting “aligned” points (i.e. up to
-	# representation errors), which should be fast for both Float and Fixed
-	# division
-  @inline function are_aligned(i,j,k)
-    v1 = points[j]-points[i]
-    v2 = points[k]-points[j]
-    d = det2(v1, v2)
-    c = dot(v1, v2)
-    return abs(d) < abs(c)/1024
-  end
-  scan = sort(filter(!isequal(i0), eachindex(points)),
-    lt=(p,q)->detp2(i0,p,q) > 0)
-#   println("i0=$i0, scan=$scan")
-  stack = [i0, scan[1]]
-  for h in scan[2:end]
-#     println("scanning: $stack + $h")
-    v1 = points[stack[end]] - points[stack[end-1]]
-    v2 = points[h] - points[stack[end]]
-    s = det2(v1, v2)
-    c = dot(v1, v2)
-    if abs(s) < abs(c)/1024 && c < 0 # points are aligned and backwards
-			# here we know that we can insert at (end)
-			# look for an insertion point i:
-			i = length(stack)
-			while i > 2
-# 				println(" try to insert at $i")
-				v1 = points[stack[i]] - points[stack[i-1]]
-				v2 = points[h] - points[stack[i]]
-				s = det2(v1, v2)
-				c = dot(v1, v2)
-				if s < -1e-3*abs(c)
-# 					println(" break at $i")
-					break
-				end
-				i -= 1
-			end
-# 			println("  inserting at $i")
-			insert!(stack, i, h)
-			continue
-# 			println("  now stack=$stack")
-    end
-    while detp2(last(stack), h, stack[end-1]) < 0
-      pop!(stack)
-    end
-    push!(stack, h)
-  end
-  return stack
-end
-
 """
     convex_hull([vector of 2d points])
 
@@ -158,8 +39,7 @@ Returns the convex hull (as a vector of 2d points, ordered in direct
 order).
 """
 function convex_hull(points::AbstractVector{<:StaticVector{2}})
-	upoints = unique(sort(points))
-	return upoints[convex_hull_list(upoints)]
+	return points[convex_hull_list(points)]
 end
 
 # """
@@ -224,10 +104,11 @@ Returns the convex hull of these points, as a pair `(points, faces)`.
 All the faces are triangles.
 """
 function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
+	isempty(p) && return (points=SVector{3,T}[], faces=SVector{3,Int}[])
 	M = reduce(hcat, p)
 	PH = Polyhedra
 	poly = PH.polyhedron(PH.vrep(transpose(M)), polyhedra_lib(T))
-	R = PH.removevredundancy!(poly)
+	PH.removevredundancy!(poly)
 	V = SVector{3,T}.(collect(PH.points(poly)))
 
 	triangles = SVector{3,Int}[]
@@ -236,12 +117,8 @@ function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
 		pts = PH.incidentpointindices(poly, i) # vector of indices of points
 		vlist = [SVector{3,T}(PH.get(poly, j)) for j in pts]
 		length(vlist) ≥ 3 || continue
-		for t in triangulate_face( vlist;
-				direction = h.a,
-				map = [j.value for j in pts])
-			(a,b,c) = (V[j] for j in t)
-			k = det([b-a c-a h.a])
-			push!(triangles, (k > 0) ? t : (t[1], t[3], t[2]))
+		for t in triangulate_face(vlist; direction=h.a)
+			push!(triangles, ntuple(k -> pts[t[k]].value, 3))
 		end
 	end
 	return (points=V, faces=triangles)

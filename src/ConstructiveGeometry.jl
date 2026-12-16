@@ -565,27 +565,24 @@ end
 Produces a surface with the given vertices.
 `faces` is a list of n-uples of indices into `vertices`.
 
-Non-triangular faces are triangulated
-(by being first projected on the least-square fit plane).
+Non-triangular faces must be simple ordered loops. They are projected onto
+their least-squares plane and triangulated with their original winding.
 """
 function surface(vertices, faces)
 	triangles = sizehint!(NTuple{3,Int}[], length(faces))
 	for f in faces
 		length(f) == 3 && (push!(triangles, (f[1], f[2], f[3])); continue)
-		# to triangulate, we project onto the least-squares fit plane:
-		a = float.(sum(vertices[i]*vertices[i]' for i in f))
-		# The first eigenvector corresponds to the smallest eigenvalue:
-		# (and has approximately unit norm)
-		w = SVector{3}(eigvecs(a)[:,1])
-		v = abs(w[1]) < abs(w[2]) ?
-			(abs(w[1]) < abs(w[3]) ? SA[0,w[3],-w[2]] : SA[w[2],-w[1],0]) :
-			(abs(w[2]) < abs(w[3]) ? SA[w[3],0,-w[1]] : SA[w[2],-w[1],0])
-		u = cross(v, w)
-		v = cross(w, u)
-		# orientation-preserving triangulation:
-		tri = Shapes.triangulate([
-			SA[dot(u,vertices[i]), dot(v,vertices[i])] for i in f ])
-		push!(triangles, tri...)
+		p = [SVector{3,Float64}(vertices[i]) for i in f]
+		w = BasicGeometry.plane_normal(p)
+		# Two orthonormal directions in the fitted plane; anchor the projection locally.
+		k = argmin(abs.(w))
+		u = normalize(cross(w, SVector{3}(ntuple(i -> i == k, 3))))
+		v = cross(w,u)
+		origin = first(p)
+		loop = [SA[dot(u,q-origin), dot(v,q-origin)] for q in p]
+		for (a,b,c) in Shapes.triangulate(loop)
+			push!(triangles, (f[a], f[b], f[c]))
+		end
 	end
 	return VolumeMesh(_DEFAULT_OPTIONS, vertices, triangles)
 end

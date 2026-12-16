@@ -314,9 +314,20 @@ end
 # 
 # #»»
 # end#»»
+
 include("clipper-offsets.jl")
+
 include("named-indices.jl")
+
 include("equivalence.jl")
+
+include("basic-geometry.jl")
+
+include("shape-loops.jl")
+
+include("legacy-faces.jl")
+include("slice-contours.jl")
+
 include("hulls.jl")
 include("spatial.jl")
 include("treaps.jl")

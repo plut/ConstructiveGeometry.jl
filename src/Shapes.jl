@@ -1,3 +1,6 @@
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :LibTriangle) || include("LibTriangle.jl")
+
 """
     Shapes
 
@@ -13,7 +16,10 @@ using LinearAlgebra
 using StaticArrays
 using FixedPointNumbers
 using FastClosures
-include("LibTriangle.jl"); using .LibTriangle
+import ..BasicGeometry
+using ..BasicGeometry: convex_hull_list
+include("ShapeLoops.jl")
+using ..LibTriangle
 using DataStructures # SortedSet
 import Clipper
 
@@ -155,75 +161,8 @@ Polygon is assumed not self-intersecting.
 @inline point_in_polygon(point::StaticVector{2}, path) =
 	Clipper.point_in_polygon(toc(point), toc(path))
 
-# # convex hull of 2d points (monotone chain)««1
-# # this is the version using MiniQhull: #««
-# # convex_hull(points::AbstractVector{<:AnyVec(2)}) =
-# #		# Delaunay triangulation:
-# #		let T = MiniQhull.delaunay([p[i] for i in 1:2, p in points]),
-# #				N = length(points),
-# #				M = zeros(Bool, N, N) # ⚠ memory O(N²)
-# #		# mark all edges:
-# #		for (a,b,c) in eachcol(T)
-# #			b1 = points[b] - points[a]
-# #			c1 = points[c] - points[a]
-# #			d = b1[1]*c1[2] - b1[2]*c1[1] # determinant === orientation of triangle
-# #			if d < 0
-# #				M[a,b] = M[b,c] = M[c,a] = true
-# #			else
-# #				M[b,a] = M[c,b] = M[a,c] = true
-# #			end
-# #		end
-# #		# list of remaining edges (retrograde oriented)
-# #		L= sort([(i,j) for i in 1:N, j in 1:N if M[i,j] && ! M[j,i]], by=v->v[1])
-# #		next(i) = L[searchsorted(L, i, by=y->y[1])][1][2]
-# #		R = zeros(Int, length(L))
-# #		R[1:2] .= L[1] # initialize with first edge
-# #		for i in 3:length(R)
-# #			R[i] = next(R[i-1])
-# #		end
-# #		# returns in retrograde ordering (OpenSCAD convention):
-# #		points[R]
-# # end#»»
-# """
-#     convex_hull_list(points)
-# 
-# Returns the convex hull of the points, as a list of indexes (in direct
-# order, starting at a reproducible index in the list of points).
-# """
-# function convex_hull_list(points::AbstractVector{<:StaticVector{2}})
-# 	list = Int[]
-# 	length(points) ≤ 2 && return points
-# 	p = sortperm(points) # lex by x then y
-# 	k = 1
-# 	pdet = @closure (i,j,k) -> begin
-# 		qi = points[i]; qj = points[j]; qk = points[k]
-# 		vij = qj-qi; vik = qk-qi
-# 		return vij[2]*vik[1]-vij[1]*vik[2]
-# 	end
-# 	for i in p # lower hull
-# 		while length(list) ≥ 2 && pdet(list[end-1], list[end], i) ≥ 0
-# 			pop!(list)
-# 		end
-# 		push!(list, i)
-# 	end
-# 	t = length(list)
-# 	for i in reverse(p) # upper hull
-# 		while length(list) ≥ t+1 && pdet(list[end-1], list[end], i) ≥ 0
-# 			pop!(list)
-# 		end
-# 		push!(list, i)
-# 	end
-# 	pop!(list) # remove loop
-# 	return list
-# end
-# """
-#     convex_hull([vector of 2d points])
-# 
-# Returns the convex hull (as a vector of 2d points, ordered in direct
-# order).
-# """
-# @inline convex_hull(points::AbstractVector{<:StaticVector{2}}) =
-# 	points[convex_hull_list(points)]
+@inline convex_hull(points::AbstractVector{<:StaticVector{2}}) =
+	points[convex_hull_list(points)]
 # Draw path««1
 # # """
 # #     draw(path, width; kwargs...)
@@ -280,7 +219,6 @@ Perimeters are oriented ↺ and holes ↻.
 """
 function loops(p::PolygonXor)
 	firstindex = zeros(Int, length(p.paths))
-	firstindex[1] = 0
 	for i in 1:length(p.paths)-1
 		firstindex[i+1] = firstindex[i] + length(p.paths[i])
 	end
@@ -297,24 +235,14 @@ returns a vector mapping individual polygons of `s` to:
  - negative indices for the holes, indicating in which perimeter polygon is the corresponding hole.
 """
 function identify_polygons(s::PolygonXor)
-	n = length(paths(s))
-	m = [ point_in_polygon(first(p), q) for p in paths(s), q in paths(s) ]
-	index = zeros(Int, n)
-	hole = zeros(Int, n)
-	c = 0 # number of connected components
-	for i in 1:n
-		# If this is a hole, then it will be inside another contour.
-		k = findfirst(m[i,:] .== :inside)
-		if k == nothing
-			index[i] = (c+= 1)
-		else
-			hole[i] = k
-		end
+	parent, depth = loop_hierarchy(paths(s))
+	index = zeros(Int, length(parent))
+	c = 0
+	for i in eachindex(index)
+		iseven(depth[i]) && (index[i] = (c += 1))
 	end
-	for i in 1:n
-		if hole[i] > 0
-			index[i] = -index[hole[i]]
-		end
+	for i in eachindex(index)
+		isodd(depth[i]) && (index[i] = -index[parent[i]])
 	end
 	return index
 end
@@ -326,7 +254,7 @@ end
 @inline offset(s::PolygonXor{T}, r; kwargs...) where{T} =
 	PolygonXor{T}(offset(paths(s), r; kwargs...))
 
-@inline area(shape::PolygonXor) = sum(area.(paths(shape)))
+@inline area(shape::PolygonXor) = sum(area, paths(shape); init=0.)
 @inline convex_hull(shape::PolygonXor{T}...) where{T} =
 	PolygonXor{T}(convex_hull([vertices.(shape)...;]))
 
@@ -432,13 +360,10 @@ Return an interior point of a simple polygon. The centroid of an interior
 triangle provides a hole seed for either winding, including concave loops.
 """
 function interior_point(poly)
-	@assert length(poly) ≥ 3
 	for (i,j,k) in triangulate(poly)
 		a,b,c = (SVector{2,Float64}(poly[h]) for h in (i,j,k))
 		p = a + (b-a)/3 + (c-a)/3
-		# Check the rounded centroid in its triangle at the input precision.
-		s = (cross(b-a,p-a), cross(c-b,p-b), cross(a-c,p-c))
-		(minimum(s) > 0 || maximum(s) < 0) && return p
+		point_in_loop(p,poly) == 1 && return p
 	end
 	throw(ArgumentError("no representable interior point for polygon"))
 end
@@ -446,47 +371,32 @@ end
 """Legacy spelling for `interior_point(poly)`. Either winding is accepted."""
 @inline point_in_polygon(poly; orientation=nothing) = interior_point(poly)
 
-# triangulates a simple loop
+# The input loop's winding is preserved for surface faces.
 function triangulate(v::AbstractVector{<:SVector{2,<:Real}})
-	triangles = LibTriangle.triangulation(v, [],
-		[((i,i+1) for i in 1:length(v)-1)...; (length(v), 1)];
-		reverse = !orientation(v))
-# 	tri = basic_triangulation(
-# 		Matrix{Float64}([transpose.(v)...;]),
-# 		collect(1:length(v)))
-# 	return orientation(v) ? [ (t[1], t[2], t[3]) for t in tri ] :
-# 	 [(t[1], t[3], t[2]) for t in tri ]
+	return LibTriangle.triangulate_loop(v; reverse=twice_signed_area(v) < 0)
 end
+
 function triangulate(m::PolygonXor)#««
-# 	v = vertices(m)
 	id = identify_polygons(m)
-# 	edges = Matrix{Int}(undef, sum(length.(paths(m))), 2)
 	tri = NTuple{3,Int}[]
 	peri = loops(m)
-	# triangulate each loop separately
 	for (l, k) in pairs(id)
-		k > 0 || continue
-		# l is outer loop, h is list of holes
-		h = filter((@closure j->id[j] == -k), eachindex(id))
-		holes = [interior_point(p) for p in paths(m)[h]]
-		push!(h, l) # source contour index, independent of the component number
+		k > 0 && !isempty(paths(m)[l]) || continue
+		# l is the source contour index; k is the component number.
+		LibTriangle.check_loop(paths(m)[l])
+		h = findall(==(-k), id)
+		holes = [interior_point(paths(m)[j]) for j in h]
+		push!(h, l)
 		plist = paths(m)[h]
-		edges = Vector{NTuple{2,Int}}(undef, sum(length.(plist)))
+		labels = reduce(vcat, peri[h])
+		edges = NTuple{2,Int}[]
 		c = 0
-		labels = [peri[h]...;]
 		for p in plist
 			n = length(p)
-			for i in 1:n-1
-				edges[c+i] = (c+i, c+i+1)
-# 				edges[c+i] = (labels[c+i], labels[c+i+1])
-			end
-				edges[c+n] = (c+n, c+1)
-# 				edges[c+n] = (labels[c+n], labels[c+1])
-			c+= n
+			append!(edges, ((c+i, c+mod1(i+1,n)) for i in 1:n))
+			c += n
 		end
-		t1 = LibTriangle.triangulation([plist...;], [], edges, [], holes)
-		append!(tri, (labels[t[1]], labels[t[2]], labels[t[3]]) for t in t1)
-# 		push!(tri, LibTriangle.triangulation([plist...;], labels, edges, [], holes)...)
+		append!(tri, LibTriangle.triangulation(reduce(vcat,plist), labels, edges, [], holes))
 	end
 	return tri
 end#»»
