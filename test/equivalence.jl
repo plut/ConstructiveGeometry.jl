@@ -2,6 +2,18 @@ using Test, Random
 isdefined(Main,:EquivalenceStructures) || include(joinpath(@__DIR__,"..","src","EquivalenceStructures.jl"))
 const EQ = EquivalenceStructures
 
+
+@testset "Index and level types" begin
+	u = EQ.LevelStructure{UInt32,Int16}(3)
+	@test_throws InexactError EQ.connect!(u, 1, 2, 40000)
+	@test EQ.root(u, 2) === UInt32(2)
+	@test EQ.connect!(u, 1, 2, -3) === u
+	@test EQ.root_and_level(u, 2) === (UInt32(1), Int16(-3))
+	s = EQ.equivalence_structure(Int32, [("x", "y")])
+	@test eltype(EQ.representatives(s)) == Pair{String,String}
+	@test_throws AssertionError EQ.uniquenames([1, 2]; maplen=3)
+end
+
 @testset "equivalence classes and isolated elements" begin
 	s = EQ.equivalence_structure(5,[(1,2),(3,4),(2,3)])
 	@test EQ.equivalent(s,1,4)
