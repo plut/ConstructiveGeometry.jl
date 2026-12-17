@@ -138,3 +138,17 @@ end
     @test SVector(F(0), F(0)) ∈ fres_large.points
     @test length(fres_large.edges) == 4
 end
+
+
+@testset "Snap rounding uses the requested BoxTree index type" begin
+       vertices = [SA[0, 0], SA[4, 4]]
+       edges = fill((1, 2), 128)
+       @test_throws OverflowError SR.hotpixels(Int8, vertices, edges)
+       @test_throws OverflowError SR.tracechains(Int8, vertices, edges, vertices)
+       for J in (Int32, Int64)
+               pixels, pointmap = SR.hotpixels(J, vertices, edges)
+               @test eltype(pointmap) == J
+               chains = SR.tracechains(J, vertices, edges, pixels)
+               @test all(==(J[1, 2]), chains)
+       end
+end
