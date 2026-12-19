@@ -1,5 +1,8 @@
-"""
-    Shapes
+isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
+isdefined(@__MODULE__, :LibTriangle) || include("LibTriangle.jl")
+"""    Shapes
 
 A module encapsulating types and methods for bidimensional shapes.
 
@@ -8,25 +11,31 @@ Exported types: `PolygonXor`
 Useful functions:
 """
 module Shapes
+using ..BasicGeometry: orient2, point_in_segment,
+	FiniteVector, FiniteVectorArray, twice_signed_area
+using ..SpatialSorting
+using ..ConvexHull: convex_hull_list
+using ..LibTriangle
 
 using LinearAlgebra
 using StaticArrays
 using FixedPointNumbers
 using FastClosures
-include("LibTriangle.jl"); using .LibTriangle
 using DataStructures # SortedSet
 import Clipper
 
-
+#««1 Basic types
 norm²(x) = x[1]*x[1]+x[2]*x[2]
 distance²(x,y) = norm²(x-y)
-Path{D,T} = Vector{SVector{D,T}}
 # @inline det(u::StaticVector{2}, v::StaticVector{2}) =
 # 	@inbounds u[1]*v[2]-u[2]*v[1]
 # @inline det(p::StaticVector{2}, q::StaticVector{2}, r::StaticVector{2}) =
 # 	det(q-p, r-p)
 
-# Clipper types and constants««1
+
+#««1 `Clipper` interface
+#««2 Types and constants
+Path{D,T} = Vector{FiniteSVector{D,T}}
 # default number of bits for Clipper types
 # this *must* be a 64-bit type:
 const _CLIPPER_FIXED = Fixed{Int64,16}
@@ -58,7 +67,7 @@ const _CLIPPER_ENUM = (#««
 		positive=Clipper.FillRulePositive,
 	),
 )#»»
-# conversions««2
+#««2 conversions
 
 @inline toc(x::Real) = reinterpret(convert(_CLIPPER_FIXED, x))
 @inline toc(x::StaticVector{2,<:Real}) = Clipper.Point64(toc.(x)...)
@@ -74,7 +83,7 @@ const _CLIPPER_ENUM = (#««
 # @inline to_clipper_float(T::Type{<:Real}, x, n=1)::Float64 = x*_CLIPPER_ONE^n
 
 # numbers...
-# Wrappers for Clipper calls««1
+#««2 Wrappers for Clipper calls
 # We wrap all Clipper objects in a NamedTuple with the original type
 # struct Marked{T,X}
 # 	data::X
@@ -97,7 +106,7 @@ const _CLIPPER_ENUM = (#««
 # @inline execute(T::Type{<:Real}, c::Clipper.ClipperOffset, delta::Real) =
 # 	from_clipper(T, Clipper.execute(c, to_clipper_float(T, delta)))
 
-# Clipper calls on Path values««1
+#««2 Clipper calls on `Path` values
 @inline function clip(op::Symbol,
 		v1::AbstractVector{Path{2,T}},
 		v2::AbstractVector{Path{2,T}};
@@ -155,76 +164,266 @@ Polygon is assumed not self-intersecting.
 @inline point_in_polygon(point::StaticVector{2}, path) =
 	Clipper.point_in_polygon(toc(point), toc(path))
 
-# # convex hull of 2d points (monotone chain)««1
-# # this is the version using MiniQhull: #««
-# # convex_hull(points::AbstractVector{<:AnyVec(2)}) =
-# #		# Delaunay triangulation:
-# #		let T = MiniQhull.delaunay([p[i] for i in 1:2, p in points]),
-# #				N = length(points),
-# #				M = zeros(Bool, N, N) # ⚠ memory O(N²)
-# #		# mark all edges:
-# #		for (a,b,c) in eachcol(T)
-# #			b1 = points[b] - points[a]
-# #			c1 = points[c] - points[a]
-# #			d = b1[1]*c1[2] - b1[2]*c1[1] # determinant === orientation of triangle
-# #			if d < 0
-# #				M[a,b] = M[b,c] = M[c,a] = true
-# #			else
-# #				M[b,a] = M[c,b] = M[a,c] = true
-# #			end
-# #		end
-# #		# list of remaining edges (retrograde oriented)
-# #		L= sort([(i,j) for i in 1:N, j in 1:N if M[i,j] && ! M[j,i]], by=v->v[1])
-# #		next(i) = L[searchsorted(L, i, by=y->y[1])][1][2]
-# #		R = zeros(Int, length(L))
-# #		R[1:2] .= L[1] # initialize with first edge
-# #		for i in 3:length(R)
-# #			R[i] = next(R[i-1])
-# #		end
-# #		# returns in retrograde ordering (OpenSCAD convention):
-# #		points[R]
-# # end#»»
-# """
-#     convex_hull_list(points)
-# 
-# Returns the convex hull of the points, as a list of indexes (in direct
-# order, starting at a reproducible index in the list of points).
-# """
-# function convex_hull_list(points::AbstractVector{<:StaticVector{2}})
-# 	list = Int[]
-# 	length(points) ≤ 2 && return points
-# 	p = sortperm(points) # lex by x then y
-# 	k = 1
-# 	pdet = @closure (i,j,k) -> begin
-# 		qi = points[i]; qj = points[j]; qk = points[k]
-# 		vij = qj-qi; vik = qk-qi
-# 		return vij[2]*vik[1]-vij[1]*vik[2]
-# 	end
-# 	for i in p # lower hull
-# 		while length(list) ≥ 2 && pdet(list[end-1], list[end], i) ≥ 0
-# 			pop!(list)
-# 		end
-# 		push!(list, i)
-# 	end
-# 	t = length(list)
-# 	for i in reverse(p) # upper hull
-# 		while length(list) ≥ t+1 && pdet(list[end-1], list[end], i) ≥ 0
-# 			pop!(list)
-# 		end
-# 		push!(list, i)
-# 	end
-# 	pop!(list) # remove loop
-# 	return list
-# end
-# """
-#     convex_hull([vector of 2d points])
-# 
-# Returns the convex hull (as a vector of 2d points, ordered in direct
-# order).
-# """
-# @inline convex_hull(points::AbstractVector{<:StaticVector{2}}) =
-# 	points[convex_hull_list(points)]
-# Draw path««1
+#««1 PolygonXor
+#««2 Typedefs
+"index into `vertices(p)`"
+@NamedIndex Vertex v
+"index into `paths(p)`"
+@NamedIndex Loop l
+
+"""    PolygonXor{T}(polygon...); PolygonXor{T}([points], [points]...)
+
+Exclusive union of several polygons.
+(This may be used to represent either the disjoint union of several polygons,
+or a polygon with holes, etc.)."""
+struct PolygonXor{T}
+	paths::Vector{Vector{FiniteSVector{2,T}}}
+# 	@inline PolygonXor{T}(paths::AbstractVector{<:AbstractVector{<:StaticVector{2,<:Real}}}) where{T<:Real} =
+# 		new{T}(Vector{SVector{2,T}}.(paths))
+	@inline PolygonXor{T}(paths::AbstractVector) where{T} = new{T}(paths)
+	@inline PolygonXor(paths::AbstractVector) =
+		PolygonXor{eltype(eltype(eltype(paths)))}(paths)
+end
+@inline PolygonXor{T}(paths::AbstractVector{<:StaticVector{2,<:Real}}...
+	) where{T} = PolygonXor{T}([paths...])
+
+@inline coordtype(::Type{PolygonXor{T}}) where{T} = T
+@inline coordtype(s::PolygonXor) = coordtype(typeof(s))
+@inline paths(p::PolygonXor) = p.paths
+@inline simplify(p::P; fill=:nonzero) where{P<:PolygonXor} =
+	P(simplify(paths(p); fill))
+
+"""    vertices(p::PolygonXor)
+An iterator over all vertices appearing in `p`."""
+vertices(p::PolygonXor) = Iterators.flatten(paths(p))
+"""    loops(::PolygonXor)
+
+Iterator yielding the index ranges (`start:stop`) of each loop
+inside the whole set of vertices `vertices(p)`.
+Perimeters are oriented ↺ and holes ↻."""
+loops(p::PolygonXor) = Iterators.accumulate(paths(p);
+		init=Vertex(1):Vertex(0)) do prev, path
+	stop = last(prev)
+	return (stop + Vertex(1)):(stop + Vertex(length(path)))
+end
+
+#««2 Loop hierarchy
+"""    point_in_loop(point, loop)
+Location of the `point` relative to the closed `loop`:
++1 if inside, 0 if on the loop, -1 if outside.
+"""
+function point_in_loop(point, loop)
+	isempty(loop) && return -1
+	inside = -1
+	a = last(loop)
+	for b in loop
+		d = orient2(a, b, point)
+		if iszero(d)
+			point_in_segment(a, point, b; d) && return 0
+		elseif (a[2] > point[2]) ≠ (b[2] > point[2])
+			((d > 0) == (b[2] > a[2])) && (inside = -inside)
+		end
+		a = b
+	end
+	return inside
+end
+"""    loop_hierarchy(paths)
+
+Given simple pairwise non-intersecting loops, return the tree structure
+formed by those loops, as a list of (loop) -> (next enclosing loop).
+
+The algorithm here is O(n²); this could be lowered by O(n log n) by first
+sorting the loops by area, but this would be efficient only in the case
+of deeply nested loops, which is quite unlikely.
+"""
+loop_hierarchy(paths) = loop_hierarchy(Int, paths)
+function loop_hierarchy(::Type{J}, paths,
+		areas = map(abs∘twice_signed_area, paths)) where{J<:Integer}
+	n = J(length(paths))
+	parent = zeros(Loop{J}, n)
+	boxes = SpatialSorting.bounding_box.(paths) # FIXME: use SpatialSorting
+	T = eltype(areas)
+	for i in one(J):n
+		isempty(paths[i]) && continue
+		best = typemax(T)
+		for j in one(J):n
+			(areas[i] < areas[j] < best) || continue
+			(boxes[i] ⊆ boxes[j]) || continue
+			position = 0
+			for p in paths[i]
+				position = point_in_loop(p, paths[j])
+				!iszero(position) && break # we find a connected loop
+			end
+			if position > 0 # loop `i` is inside loop `j`
+				parent[i] = Loop(j)
+				best = areas[j]
+			end
+		end
+	end
+	return parent
+end
+"""    loop_depths(parent)
+
+Given a loop hierarchy `parent` list, returns the matching vector
+of loop depths."""
+function loop_depths(parent)
+	J = eltype(parent)
+	n = J(length(parent))
+	depth = zeros(J, n)
+	for i in one(J):n
+		j = parent[i]
+		while !iszero(j)
+			depth[i]+= one(J)
+			j = parent[j]
+		end
+	end
+	return depth
+end
+
+"""    identify_polygons(s::PolygonXor)
+
+Given a `PolygonXor` defined as the exclusive union of polygons and holes,
+returns a vector mapping individual polygons of `s` to:
+ - positive indices 1, 2, 3... for the exterior polygons of `s`;
+ - negative indices for the holes, indicating in which perimeter polygon is the corresponding hole."""
+function identify_polygons(s::PolygonXor)
+	parent = loop_hierarchy(paths(s))
+	depth = loop_depths(parent)
+	index = zeros(Int, length(parent))
+	c = 0 # number of connected components
+	for i in eachindex(index)
+		if iseven(depth[i])
+			index[i] = (c += 1)
+		end
+	end
+	for i in eachindex(index)
+		if isodd(depth[i])
+			index[i] = -index[parent[i]]
+		end
+	end
+	return index
+end
+
+#««2 Triangulation and reconstruction from triangles
+"""    interior_point(poly; orientation=orientation(poly))
+Returns one point in the given `poly` (given as a list of points).
+"""
+function interior_point(loop)
+	points = FiniteVectorArray{2,Float64}(loop)
+	n = length(points)
+	@assert(n ≥ 3) # we won't store loops below this
+	j = argmin(points)
+	i = j == 1 ? n : j - 1
+	k = j == n ? 1 : j + 1
+	a, b, c = @inbounds points[i], points[j], points[k]
+	d = orient2(a, b, c)
+	iszero(d) && throw(ArgumentError("cusp on polygonal loop"))
+	if d < 0
+		a, c = c, a
+	end
+
+	max_score, h = findmax(eachindex(points)) do h
+		h ∈ (i, j, k) && return -1.0
+		p = points[h]
+		# we forced the triangle (abc) to be ↺:
+		orient2(a, b, p) ≤ 0 && return -1.0
+		orient2(b, c, p) ≤ 0 && return -1.0
+		return orient2(c, a, p)
+	end
+	p = max_score < 0 ? a + ((b - a) + (c - a)) / 3 :
+		b + (@inbounds points[h] - b) / 2
+	point_in_loop(p, points) > 0 && return FiniteVector{2,Float64}(isfinite, p)
+	throw(ArgumentError("no interior point found for polygon"))
+end
+function triangulate_with_holes(outer, holes, labels=nothing; appendto=nothing)
+	LibTriangle.check_loop(outer)
+	if isnothing(labels)
+		labels = Vertex(1):Vertex(length(outer) + sum(length, holes; init = 0))
+	end
+	hole_seeds = map(holes) do h
+		LibTriangle.check_loop(h)
+		return interior_point(h)
+	end
+	all_rings = Iterators.flatten(((outer,), holes))
+	# compute the ranges of all rings, using logic similar to `loops`:
+	ring_ranges = Iterators.accumulate(all_rings; init=1:0) do prev, ring
+		stop = last(prev)
+		return (stop + 1):(stop + length(ring))
+	end
+	# use this to compute all the edges:
+	edges = Iterators.flatten(
+		((i, i == last(r) ? first(r) : i + 1) for i in r)
+		for r in ring_ranges)
+	return LibTriangle.triangulate(Iterators.flatten(all_rings), labels;
+		edges, holes = hole_seeds, appendto)
+end
+function triangulate(m::PolygonXor; appendto = NTuple{3,Vertex}[])
+	loop_map = identify_polygons(m)
+	ring_ranges = collect(loops(m))
+	# triangulate each loop separately:
+	for (ring_id, component_id) in pairs(loop_map)
+		component_id ≤ 0 && continue # this is a hole
+		outer = paths(m)[ring_id]
+		isempty(outer) && continue
+		hole_ids = findall(==(-component_id), loop_map)
+		holes = @view paths(m)[hole_ids]
+		labels = reduce(vcat, (ring_ranges[ring_id],
+			(@view ring_ranges[hole_ids])...))
+		triangulate_with_holes(outer, holes, labels; appendto)
+	end
+	return appendto
+end
+# reconstruction from triangles
+# this is used by 3d->2d projection:
+function PolygonXor{T}(points::AbstractVector{<:SVector{2}},
+	faces::AbstractVector{<:Tuple{<:Integer,<:Integer,<:Integer}}) where{T}
+	v=[PolygonXor{T}([points[f[1]], points[f[2]], points[f[3]]]) for f in faces ]
+	return clip(:union, v...)
+end
+
+# this is used by 3d->2d slicing:
+function glue_segments(points::AbstractVector, segments)
+	n = maximum(x[2] for x in segments)
+	# compute the set of all edges
+	edges = [ SortedSet{eltype(eltype(segments))}() for _ in 1:n ]
+	for (a, b) in segments
+		push!(edges[a], b)
+		push!(edges[b], a)
+	end
+	# decomposes the graph as a set of loops
+	loops = Vector{eltype(points)}[]
+	for (a0, e) in pairs(edges)
+		isempty(e) && continue
+		a = a0; l = [a]
+		while !isempty(e)
+			b = first(e)
+			delete!(edges[a], b)
+			delete!(edges[b], a)
+			(b == a0) && (length(l) > 1) && break
+			push!(l, b)
+			e = edges[b]
+			a = b
+		end
+		push!(loops, points[l])
+	end
+	return PolygonXor{eltype(eltype(points))}(loops)
+end
+
+#««1 Higher-level functions
+#««2 clip, offset
+
+@inline clip(op, p::P, q::P) where{P<:PolygonXor} =
+	P(clip(op, paths(p), paths(q), fill=:nonzero))
+@inline clip(op, s::P...) where{P<:PolygonXor} = reduce((p,q)->clip(op, p,q), s)
+
+@inline offset(s::PolygonXor{T}, r; kwargs...) where{T} =
+	PolygonXor{T}(offset(paths(s), r; kwargs...))
+
+@inline area(shape::PolygonXor) = sum(area.(paths(shape)))
+@inline convex_hull(shape::PolygonXor{T}...) where{T} =
+	PolygonXor{T}(convex_hull([vertices.(shape)...;]))
+
+#««2 Stroke path
 # # """
 # #     draw(path, width; kwargs...)
 # # 
@@ -245,92 +444,7 @@ Polygon is assumed not self-intersecting.
 # # 	return PolyUnion(ret)
 # # end
 # # 
-# PolygonXor««1
-"""
-    PolygonXor{T}(polygon...)
-    PolygonXor{T}([points], [points]...)
-
-Exclusive union of several polygons.
-(This may be used to represent either the disjoint union of several polygons,
-or a polygon with holes, etc.)
-"""
-struct PolygonXor{T}
-	paths::Vector{Vector{SVector{2,T}}}
-# 	@inline PolygonXor{T}(paths::AbstractVector{<:AbstractVector{<:StaticVector{2,<:Real}}}) where{T<:Real} =
-# 		new{T}(Vector{SVector{2,T}}.(paths))
-	@inline PolygonXor{T}(paths::AbstractVector) where{T} = new{T}(paths)
-	@inline PolygonXor(paths::AbstractVector) =
-		PolygonXor{eltype(eltype(eltype(paths)))}(paths)
-end
-@inline PolygonXor{T}(paths::AbstractVector{<:StaticVector{2,<:Real}}...
-	) where{T} = PolygonXor{T}([paths...])
-
-@inline coordtype(::Type{PolygonXor{T}}) where{T} = T
-@inline coordtype(s::PolygonXor) = coordtype(typeof(s))
-@inline paths(p::PolygonXor) = p.paths
-@inline vertices(p::PolygonXor) = reduce(vcat, paths(p))
-@inline simplify(p::P; fill=:nonzero) where{P<:PolygonXor} =
-	P(simplify(paths(p); fill))
-
-"""
-    loops(::PolygonXor)
-
-Returns the lists of indexes for each loop.
-Perimeters are oriented ↺ and holes ↻.
-"""
-function loops(p::PolygonXor)
-	firstindex = zeros(Int, length(p.paths))
-	firstindex[1] = 0
-	for i in 1:length(p.paths)-1
-		firstindex[i+1] = firstindex[i] + length(p.paths[i])
-	end
-	return [firstindex[i]+1 : firstindex[i] + length(p.paths[i])
-		for i in eachindex(p.paths)]
-end
-
-"""
-    identify_polygons(s::PolygonXor)
-
-Given a `PolygonXor` defined as the exclusive union of polygons and holes,
-returns a vector mapping individual polygons of `s` to:
- - positive indices 1, 2, 3... for the exterior polygons of `s`;
- - negative indices for the holes, indicating in which perimeter polygon is the corresponding hole.
-"""
-function identify_polygons(s::PolygonXor)
-	n = length(paths(s))
-	m = [ point_in_polygon(first(p), q) for p in paths(s), q in paths(s) ]
-	index = zeros(Int, n)
-	hole = zeros(Int, n)
-	c = 0 # number of connected components
-	for i in 1:n
-		# If this is a hole, then it will be inside another contour.
-		k = findfirst(m[i,:] .== :inside)
-		if k == nothing
-			index[i] = (c+= 1)
-		else
-			hole[i] = k
-		end
-	end
-	for i in 1:n
-		if hole[i] > 0
-			index[i] = -index[hole[i]]
-		end
-	end
-	return index
-end
-
-@inline clip(op, p::P, q::P) where{P<:PolygonXor} =
-	P(clip(op, paths(p), paths(q), fill=:nonzero))
-@inline clip(op, s::P...) where{P<:PolygonXor} = reduce((p,q)->clip(op, p,q), s)
-
-@inline offset(s::PolygonXor{T}, r; kwargs...) where{T} =
-	PolygonXor{T}(offset(paths(s), r; kwargs...))
-
-@inline area(shape::PolygonXor) = sum(area.(paths(shape)))
-@inline convex_hull(shape::PolygonXor{T}...) where{T} =
-	PolygonXor{T}(convex_hull([vertices.(shape)...;]))
-
-# Minkowski sum of polygons and their unions ««1
+#««2 Minkowski sum
 """
     segment_xray(p, a, b)
 
@@ -379,7 +493,7 @@ end#»»
 Returns a representation of `s` as a disjoint union of pseudo-simple loops
 (the holes of each polygon being joined to its perimeter via a short “cut”).
 """
-function connect_holes(s::PolygonXor)#««
+function connect_holes(s::PolygonXor)
 	poly_id = identify_polygons(s); n = length(poly_id)
 	loops = [ [i] for (i,a) in pairs(poly_id) if a > 0 ]
 	for (i, a) in pairs(poly_id); a < 0 && push!(loops[-a], i); end
@@ -403,7 +517,7 @@ function connect_holes(s::PolygonXor)#««
 	# this is *not* a PolygonXor, because of all the degeneracies
 	# rather, it must be converted back to that format with a Clipper call
 	return newpaths
-end#»»
+end
 
 function minkowski_sum(m1::PolygonXor, m2::PolygonXor)#««
 	m1c = connect_holes(m1) # vector of Paths
@@ -424,109 +538,7 @@ function minkowski_sum(m1::PolygonXor, m2::PolygonXor)#««
 	return result
 end#»»
 
-# Triangulation and reconstruction from triangle««1
-"""
-    point_in_polygon(poly; orientation=orientation(poly))
-Returns one point in the given `poly` (given as a list of points).
-"""
-function point_in_polygon(poly; orientation=orientation(poly))#««
-	@assert length(poly) ≥ 3
-	a,b,c = poly # first three points
-	ac = c-a
-	# compute min (squared) distance from b to other sides of the polygon:
-	q = poly[end]; qa = a-q
-	h2 = cross(qa,(a-b))^2 / dot(qa,qa)
-	for i in 3:length(poly)-1
-		p = poly[i]; q = poly[i+1]; pq = q-p
-		h2 = min(h2, cross(pq, (p-b))^2 / dot(pq, pq))
-	end
-
-	# vector pointing inside the polygon:
-	v = SA[-ac[2], ac[1]]
-	t = √(h2/4/dot(ac,ac))
-	return orientation ? b + t*v : b - t*v
-end#»»
-# triangulates a simple loop
-function triangulate(v::AbstractVector{<:SVector{2,<:Real}})
-	triangles = LibTriangle.triangulation(v, [],
-		[((i,i+1) for i in 1:length(v)-1)...; (length(v), 1)];
-		reverse = !orientation(v))
-# 	tri = basic_triangulation(
-# 		Matrix{Float64}([transpose.(v)...;]),
-# 		collect(1:length(v)))
-# 	return orientation(v) ? [ (t[1], t[2], t[3]) for t in tri ] :
-# 	 [(t[1], t[3], t[2]) for t in tri ]
-end
-function triangulate(m::PolygonXor)#««
-# 	v = vertices(m)
-	id = identify_polygons(m)
-# 	edges = Matrix{Int}(undef, sum(length.(paths(m))), 2)
-	tri = NTuple{3,Int}[]
-	peri = loops(m)
-	# triangulate each loop separately
-	for (l, k) in pairs(id)
-		k > 0 || continue
-		# l is outer loop, h is list of holes
-		h = filter((@closure j->id[j] == -k), eachindex(id))
-		holes = [ point_in_polygon(p; orientation=false) for p in paths(m)[h] ]
-		push!(h, k)
-		plist = paths(m)[h]
-		edges = Vector{NTuple{2,Int}}(undef, sum(length.(plist)))
-		c = 0
-		labels = [peri[h]...;]
-		for p in plist
-			n = length(p)
-			for i in 1:n-1
-				edges[c+i] = (c+i, c+i+1)
-# 				edges[c+i] = (labels[c+i], labels[c+i+1])
-			end
-				edges[c+n] = (c+n, c+1)
-# 				edges[c+n] = (labels[c+n], labels[c+1])
-			c+= n
-		end
-		t1 = LibTriangle.triangulation([plist...;], [], edges, [], holes)
-		append!(tri, (labels[t[1]], labels[t[2]], labels[t[3]]) for t in t1)
-# 		push!(tri, LibTriangle.triangulation([plist...;], labels, edges, [], holes)...)
-	end
-	return tri
-end#»»
-# reconstruction from triangles
-# this is used by 3d->2d projection:
-function PolygonXor{T}(points::AbstractVector{<:SVector{2}},
-	faces::AbstractVector{<:Tuple{<:Integer,<:Integer,<:Integer}}) where{T}
-	v=[PolygonXor{T}([points[f[1]], points[f[2]], points[f[3]]]) for f in faces ]
-	return clip(:union, v...)
-end
-
-# this is used by 3d->2d slicing:
-function glue_segments(points::AbstractVector, segments)
-	n = maximum(x[2] for x in segments)
-	# compute the set of all edges
-	edges = [ SortedSet{eltype(eltype(segments))}() for _ in 1:n ]
-	for (a, b) in segments
-		push!(edges[a], b)
-		push!(edges[b], a)
-	end
-	# decomposes the graph as a set of loops
-	loops = Vector{eltype(points)}[]
-	for (a0, e) in pairs(edges)
-		isempty(e) && continue
-		a = a0; l = [a]
-		while !isempty(e)
-			b = first(e)
-			delete!(edges[a], b)
-			delete!(edges[b], a)
-			(b == a0) && (length(l) > 1) && break
-			push!(l, b)
-			e = edges[b]
-			a = b
-		end
-		push!(loops, points[l])
-	end
-	return PolygonXor{eltype(eltype(points))}(loops)
-end
-
-# Intersections (2d)««1
+#««1 Intersections (2d)
 
 struct HalfPlane{T<:Real}
 	# equation a*x+b = 0
@@ -726,5 +738,6 @@ end#»»
 
 # export Path
 # export PolygonXor
+#»»1
 end
 

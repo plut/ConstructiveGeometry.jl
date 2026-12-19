@@ -5,7 +5,7 @@ This module provides a way to compute intersections among a set of boxes.
 The following functions are provided (not exported):
 
  * `intersections(boxes)`: an iterator over all pairs of indices
-   of intersecting boxes.
+   of intersecting boxes; only sorted pairs `(i,j)` with `i < j`.
  * `t = tree(boxes; position)`: returns a bounded volume hierarchy
    computed from the given boxes.
  * `search(tree, box)`: returns an iterator over indices of those `boxes`

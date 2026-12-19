@@ -20,6 +20,7 @@ The `class` list will stop at `maplen` if this is provided.
 """
 uniquenames(list; kw...) = uniquenames(Int32, list; kw...)
 function uniquenames(J::Type{<:Integer}, list; maplen = length(list))
+	Base.require_one_based_indexing(list)
 	@assert(0 ≤ maplen ≤ length(list), "Invalid map length")
 	isempty(list) && return (empty(list), J[])
 	perm = sortperm(list)

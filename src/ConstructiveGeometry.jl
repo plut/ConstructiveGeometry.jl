@@ -565,27 +565,27 @@ end
 Produces a surface with the given vertices.
 `faces` is a list of n-uples of indices into `vertices`.
 
-Non-triangular faces are triangulated
-(by being first projected on the least-square fit plane).
+Non-triangular faces must be simple ordered loops. They are triangulated
+by being first projected on the least-square fit plane.
 """
-function surface(vertices, faces)
+function surface(pts, faces, method = :fast)
+	# FIXME, export this to some `triangulate_surface` function in the
+	# appropriate file.
+	vertices = FiniteVectorArray{3,Float64}(pts)
 	triangles = sizehint!(NTuple{3,Int}[], length(faces))
+	if method == :fast
+		triangulate = triangulate_face_fast
+	elseif method == :orth
+		triangulate = triangulate_face_orth
+	else
+		throw(ArgumentError(("unknown face triangulation method", method)))
+	end
 	for f in faces
-		length(f) == 3 && (push!(triangles, (f[1], f[2], f[3])); continue)
-		# to triangulate, we project onto the least-squares fit plane:
-		a = float.(sum(vertices[i]*vertices[i]' for i in f))
-		# The first eigenvector corresponds to the smallest eigenvalue:
-		# (and has approximately unit norm)
-		w = SVector{3}(eigvecs(a)[:,1])
-		v = abs(w[1]) < abs(w[2]) ?
-			(abs(w[1]) < abs(w[3]) ? SA[0,w[3],-w[2]] : SA[w[2],-w[1],0]) :
-			(abs(w[2]) < abs(w[3]) ? SA[w[3],0,-w[1]] : SA[w[2],-w[1],0])
-		u = cross(v, w)
-		v = cross(w, u)
-		# orientation-preserving triangulation:
-		tri = Shapes.triangulate([
-			SA[dot(u,vertices[i]), dot(v,vertices[i])] for i in f ])
-		push!(triangles, tri...)
+		if length(f) == 3
+			push!(triangles, (f[1], f[2], f[3]))
+		else
+			append!(triangles, triangulate(@view(vertices[f]); labels = f))
+		end
 	end
 	return VolumeMesh(_DEFAULT_OPTIONS, vertices, triangles)
 end
