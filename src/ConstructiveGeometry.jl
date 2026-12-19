@@ -24,7 +24,9 @@ import Base: *, +, -, ∈, inv, sign, iszero
 import AbstractTrees: AbstractTrees, children
 
 # sub-packages:
-include("ConvexHull.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :ConvexHull) || include("ConvexHull.jl")
+
 using .ConvexHull
 include("Shapes.jl")
 using .Shapes
@@ -578,7 +580,7 @@ function surface(pts, faces, method = :fast)
 	elseif method == :orth
 		triangulate = triangulate_face_orth
 	else
-		throw(ArgumentError(("unknown face triangulation method", method)))
+		BasicGeometry._throw_argerror("unknown face triangulation method", method)
 	end
 	for f in faces
 		if length(f) == 3

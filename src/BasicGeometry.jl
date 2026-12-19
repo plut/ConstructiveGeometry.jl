@@ -10,6 +10,7 @@ using FixedPointNumbers
 
 #««1 Ad-hoc types
 #««2 misc.: uniquesort, canonicalize
+@noinline _throw_argerror(etc...) = throw(ArgumentError(string(etc...)))
 """    uniquesort!(list; by=identity)
 
 Equivalent to unique!(sort!(list))."""
@@ -59,17 +60,16 @@ The parameter `V` still allows using special cases, such as static ranges
 or static-unit vectors."""
 struct FiniteVector{N,T<:Real,V<:StaticVector{N,T}} <: StaticVector{N,T}
 	vec::V
-	@inline FiniteVector{N,T,V}(::typeof(isfinite), v::V) where{N,T,V<:StaticVector{N,T}} = new{N,T,V}(v)
+	@inline FiniteVector{N,T,V}(::typeof(isfinite), v::V) where{N,T<:Real,V<:StaticVector{N,T}} = new{N,T,V}(v)
 end
 const FiniteSVector{N,T<:Real} = FiniteVector{N,T,SVector{N,T}}
 
 "    _to_svector(F, ...): normalizes the input to a correctly-sized `SVector`."
 _to_svector(::Type{FiniteVector}, v::StaticVector) = v
 _to_svector(::Type{FiniteVector{N}}, v::StaticVector{N}) where{N} = v
-_to_svector(::Type{FiniteVector{N,T}}, v::StaticVector{N}) where{N,T} =
+_to_svector(::Type{FiniteVector{N,T}}, v::StaticVector{N}) where{N,T<:Real} =
 	similar_type(v, T)(v)
-_to_svector(::Type{FiniteVector{N,T,V}}, v::StaticVector{N}) where {N,T,V} =
-	V(v)
+_to_svector(::Type{FiniteVector{N,T,V}}, v::StaticVector{N}) where {N,T<:Real,V} = V(v)
 
 _to_svector(F::Type{<:FiniteVector}, t::Tuple) = _to_svector(F, SVector(t))
 _to_svector(F::Type{<:FiniteVector}, x::Real, etc::Real...) = _to_svector(F, (x, etc...))
@@ -88,11 +88,15 @@ FiniteVector(::typeof(isfinite), v::V) where{N,T,V<:StaticVector{N,T}} =
 	FiniteVector(isfinite, _to_svector(F, etc...))
 
 # generic constructor: check for finiteness
-@inline function (F::Type{<:FiniteVector})(etc...)
+@inline function _make_finite_vector(::Type{F}, etc...) where{F<:FiniteVector}
 	sv = _to_svector(F, etc...)
 	all(isfinite, sv) || _throw_nonfinite(sv)
 	return FiniteVector(isfinite, sv)
 end
+(F::Type{<:FiniteVector})(etc...) = _make_finite_vector(F, etc...)
+(F::Type{<:FiniteVector})(t::Tuple) = _make_finite_vector(F, t)
+(F::Type{<:FiniteVector})(v::AbstractVector) = _make_finite_vector(F, v)
+(F::Type{<:FiniteVector})(v::StaticVector) = _make_finite_vector(F, v)
 
 # Idempotent constructors:
 # # Same type or missing target element type -> guaranteed finite, zero check
@@ -102,7 +106,7 @@ end
 # Explicit target element type T:
 # skip check if widening/same (promote_type(eltype(v), T) === T);
 # re-check if narrowing (e.g. Float64 -> Float32)!
-@inline function (F::Type{<:FiniteVector{N,T}})(v::FiniteVector) where {N,T}
+@inline function (F::Type{<:FiniteVector{N,T}})(v::FiniteVector) where {N,T<:Real}
 	sv = _to_svector(F, v.vec)
 	if promote_type(eltype(v), T) !== T
 		all(isfinite, sv) || _throw_nonfinite(sv)
@@ -392,13 +396,13 @@ function max_axis(direction)
 	v = FiniteVector{3}(direction)
 	a1, a2, a3 = abs.(v)
 	if a1 ≥ a2 && a1 ≥ a3
-		iszero(a1) && throw(ArgumentError(("null normal", direction)))
+		iszero(a1) && _throw_argerror("null normal", direction)
 		return v[1] > 0 ? 1 : -1
 	elseif a2 ≥ a3
-		iszero(a2) && throw(ArgumentError(("null normal", direction)))
+		iszero(a2) && _throw_argerror("null normal", direction)
 		return v[2] > 0 ? 2 : -2
 	else
-		iszero(a3) && throw(ArgumentError(("null normal", direction)))
+		iszero(a3) && _throw_argerror("null normal", direction)
 		return v[3] > 0 ? 3 : -3
 	end
 end
@@ -439,7 +443,7 @@ function project2d(axis, v)
 	axis == -1 && return _select(v, (3, 2))
 	axis == -2 && return _select(v, (1, 3))
 	axis == -3 && return _select(v, (2, 1))
-	throw(ArgumentError(("axis must be ±{1,2,3}", axis)))
+	_throw_argerror("axis must be ±{1,2,3}", axis)
 end
 
 """    plane_normal(points)

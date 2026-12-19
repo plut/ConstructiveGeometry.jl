@@ -1,5 +1,5 @@
 isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
-isdefined(@__MODULE__, :PlanarGeometry) || include("PlanarGeometry.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
 module SnapRounding
 using StaticArrays
