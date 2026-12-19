@@ -1,12 +1,13 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
+isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
 module Triangulation
 using LinearAlgebra
 using ..EquivalenceStructures
 using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
 	FiniteVector, FiniteVectorArray, canonicalize,
 	segments_intersect, point_in_segment, twice_signed_area
-using ..SpatialSorting
+using ..SpatialSorting: SpatialSorting, Box
 
 using StaticArrays
 using Triangulate: Triangulate
@@ -35,7 +36,7 @@ function check_loop(loop)
 		_check_loop_large(points)
 	end
 end
-function _check_loop_small(pts)
+function _check_loop_small(pts::FiniteVectorArray{2})
 	n = length(pts)
 	@inbounds begin
 		p1, pn = pts[1], pts[n]
@@ -53,11 +54,11 @@ function _check_loop_small(pts)
 	end
 	return nothing
 end
-function _check_loop_large(pts)
+function _check_loop_large(pts::FiniteVectorArray{2})
 	# O(n log n), but allocating, algorithm for larger point lists
 	n = length(pts)
 	prev = @inbounds last(pts)
-	boxes = [let a = prev; prev = b; Box(a, b) end for b in pts]
+	boxes = [let a = prev; prev = b; Box(min(a, b), max(a, b)) end for b in pts]
 	for (i, j) in SpatialSorting.intersections(boxes)
 		# since `intersections` returns only pairs with `i < j`, we can skip
 		# half the checks:
@@ -127,16 +128,20 @@ end
 #    pointlist         Matrix{Float64}
 #  p segmentlist       Matrix{Int32}   combinatorial segment endpoints
 #    holelist          Matrix{Float64} points in holes
+@inline function _itr_to_matrix(T, d, itr)
+	flat = T[v[i] for v in itr for i in 1:d]
+	return reshape(flat, d, :)
+end
 "conversion to a Matrix{Float64}, size 2xN, of coordinates"
-_tri_pointlist(vertices) = Float64[v[i] for i in 1:2,
-	v in (FiniteVector{2}(x) for x in vertices)]
+@inline _tri_pointlist(vertices) =
+	_itr_to_matrix(Float64, 2, (FiniteVector{2}(x) for x in vertices))
 @inline function _tri_pointlist(vertices::Matrix{Float64})
 	@assert size(vertices, 1) == 2
 	return vertices
 end
 
 "conversion to a Matrix{Int32}, size 2xN, of edge endpoints"
-_tri_segmentlist(edges) = Int32[e[i] for i in 1:2, e in edges]
+@inline _tri_segmentlist(edges) = _itr_to_matrix(Int32, 2, edges)
 @inline function _tri_segmentlist(edges::Matrix{Int32})
 	@assert size(edges, 1) == 2
 	return edges
@@ -147,7 +152,8 @@ _tri_segmentmarkerlist(boundary::Vector{Int32}) = boundary
 _tri_segmentmarkerlist(boundary::AbstractVector{<:Integer}) = Int32.(boundary)
 
 "conversion to a Matrix{Float64}, size 2xN, of hole coorsinates"
-_tri_holelist(holes) = Float64[p[i] for i in 1:2, p in holes]
+@inline _tri_holelist(holes) =
+	_itr_to_matrix(Float64, 2, (FiniteVector{2}(x) for x in holes))
 @inline function _tri_holelist(holes::Matrix{Float64})
 	@assert size(holes, 1) == 2
 	return holes
@@ -270,7 +276,7 @@ end
 @inline function _project_orth(points)
 	# compute the normal vector, and a corresponding direct orthogonal basis:
 	w = plane_normal(points)
-	k = argmin(abs, w); ek = SA[k==1, k==2, k==3]
+	k = argmax(abs, w); ek = SA[k==1, k==2, k==3]
 	u = normalize(cross(w, ek))
 	v = cross(w, u)
 	origin = first(points)

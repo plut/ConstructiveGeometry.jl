@@ -1,8 +1,8 @@
 """    Shared tools:
  - wide multiplication and determinants,
- - `PowerOfTwo` type,
- - projections and lifts,
- - triangulation. """
+ - `PowerOfTwo`, `FiniteVector` types,
+ - projections and lifts.
+"""
 module BasicGeometry
 using LinearAlgebra
 using StaticArrays
@@ -129,6 +129,16 @@ StaticArrays.similar_type(::Type{<:FiniteVector}, ::Type{T}, s::Size{S}) where{T
 	FiniteVector(isfinite, min.(a.vec, map(x->x.vec, etc)...))
 @inline Base.max(a::FiniteVector{N,T}, etc::FiniteVector{N,T}...) where{N,T} =
 	FiniteVector(isfinite, max.(a.vec, map(x->x.vec, etc)...))
+
+# the next lines force `min.(a, b)`, `max.(a,b)`, when a, b are
+# FiniteVectors, to collect to FiniteVectors as well; this is required
+# for merging `Box` in `SpatialSorting`:
+@inline Base.broadcasted(::StaticArrays.StaticArrayStyle{1}, ::typeof(min),
+		a::FiniteVector{N}, etc::FiniteVector{N}...) where {N} =
+	FiniteVector(isfinite, min.(a.vec, map(x -> x.vec, etc)...))
+@inline Base.broadcasted(::StaticArrays.StaticArrayStyle{1}, ::typeof(max),
+		a::FiniteVector{N}, etc::FiniteVector{N}...) where {N} =
+	FiniteVector(isfinite, max.(a.vec, map(x -> x.vec, etc)...))
 
 #««2 `FiniteVectors{N,T}`: an iterator/array of finite vectors
 # Operating on sets of finite vectors; we have 2 cases:
