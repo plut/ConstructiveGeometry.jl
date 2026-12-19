@@ -1,6 +1,6 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
-module LibTriangle
+module Triangulation
 using LinearAlgebra
 using ..EquivalenceStructures
 using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
@@ -11,7 +11,7 @@ using ..SpatialSorting
 using StaticArrays
 using Triangulate: Triangulate
 
-#««1 `check_loop`
+#««1 Loop functions: `check_loop`, `point_in_loop`, `interior_point`
 """    check_loop(loop)
 Checks that `loop` is a simple loop of 2d points, or throws an `ArgumentError`.
 """
@@ -70,8 +70,57 @@ function _check_loop_large(pts)
 	end
 	return nothing
 end
-#««1 LibTriangle wrapper
-#««2 Conversion to/from LibTriangle
+"""    point_in_loop(point, loop)
+Location of the `point` relative to the closed `loop`:
++1 if inside, 0 if on the loop, -1 if outside.
+"""
+function point_in_loop(point, loop)
+	isempty(loop) && return -1
+	inside = -1
+	a = last(loop)
+	for b in loop
+		d = orient2(a, b, point)
+		if iszero(d)
+			point_in_segment(a, point, b; d) && return 0
+		elseif (a[2] > point[2]) ≠ (b[2] > point[2])
+			((d > 0) == (b[2] > a[2])) && (inside = -inside)
+		end
+		a = b
+	end
+	return inside
+end
+"""    interior_point(poly; orientation=orientation(poly))
+Returns one point in the given `poly` (given as a list of points).
+"""
+function interior_point(loop)
+	points = FiniteVectorArray{2,Float64}(loop)
+	n = length(points)
+	@assert(n ≥ 3) # we won't store loops below this
+	j = argmin(points)
+	i = j == 1 ? n : j - 1
+	k = j == n ? 1 : j + 1
+	a, b, c = @inbounds points[i], points[j], points[k]
+	d = orient2(a, b, c)
+	iszero(d) && throw(ArgumentError("cusp on polygonal loop"))
+	if d < 0
+		a, c = c, a
+	end
+
+	max_score, h = findmax(eachindex(points)) do h
+		h ∈ (i, j, k) && return -1.0
+		p = points[h]
+		# we forced the triangle (abc) to be ↺:
+		orient2(a, b, p) ≤ 0 && return -1.0
+		orient2(b, c, p) ≤ 0 && return -1.0
+		return orient2(c, a, p)
+	end
+	p = max_score < 0 ? a + ((b - a) + (c - a)) / 3 :
+		b + (@inbounds points[h] - b) / 2
+	point_in_loop(p, points) > 0 && return FiniteVector{2,Float64}(isfinite, p)
+	throw(ArgumentError("no interior point found for polygon"))
+end
+#««1 Triangulation wrapper
+#««2 Conversion to/from Triangulation
 # constrained_triangulation
 # basic_triangulation
 # The Triangulate.triangulate call takes the following parameters:
@@ -144,21 +193,47 @@ function triangulate(vertices, labels = nothing;
 	return appendto
 end
 #««1 `triangulate_face_*`: 3d face projection and triangulation
-"""    triangulate_loop(loop, labels)
-Triangulates a closed loop, returning triangles in the same orientation.
+"""    triangulate_loop(outer, labels=nothing, holes=(); appendto=nothing)
+Triangulates a hole-y surface. Accepts iterators.
 """
-function triangulate_loop(loop, labels = UnitRange{Int32}(eachindex(loop)))
-	reverse = twice_signed_area(loop) < 0
-	n = length(loop)
-	edges = Matrix{Int32}(undef, 2, n)
-	for i in 2:n
-		edges[1, i] = i
-		edges[2, i] = i-1
+function triangulate_loop(outer, labels=nothing, holes = ();
+		appendto=nothing, reverse::Bool=false)
+	check_loop(outer)
+	if isnothing(labels)
+		labels = (1:length(outer)+sum(length, holes))
 	end
-	edges[1, 1] = 1
-	edges[2, 1] = n
-	return triangulate(loop, labels; edges, reverse)
+	hole_seeds = map(holes) do h
+		check_loop(h)
+		return interior_point(h)
+	end
+	all_rings = Iterators.flatten(((outer,), holes))
+	# compute the ranges of all rings, using logic similar to `loops`:
+	ring_ranges = Iterators.accumulate(all_rings; init=1:0) do prev, ring
+		stop = last(prev)
+		return (stop + 1):(stop + length(ring))
+	end
+	# use this to compute all the edges:
+	edges = Iterators.flatten(
+		((i, i == last(r) ? first(r) : i + 1) for i in r)
+		for r in ring_ranges)
+	return triangulate(Iterators.flatten(all_rings), labels;
+		edges, holes = hole_seeds, appendto, reverse)
 end
+#  """    triangulate_loop(loop, labels)
+#  Triangulates a closed loop, returning triangles in the same orientation.
+#  """
+#  function triangulate_loop(loop, labels = UnitRange{Int32}(eachindex(loop)))
+#  	reverse = twice_signed_area(loop) < 0
+#  	n = length(loop)
+#  	edges = Matrix{Int32}(undef, 2, n)
+#  	for i in 2:n
+#  		edges[1, i] = i
+#  		edges[2, i] = i-1
+#  	end
+#  	edges[1, 1] = 1
+#  	edges[2, 1] = n
+#  	return triangulate(loop, labels; edges, reverse)
+#  end
 """    triangulate_quad(pts, proj, labels)
 
 Triangulates a convex quadrilateral, or returns `nothing` if nonconvex.
@@ -213,7 +288,8 @@ function _triangulate_face(face::AbstractVector, project;
 		tris = triangulate_quad(points, loop, labels)
 		!isnothing(tris) && return tris
 	end
-	return triangulate_loop(loop, labels)
+	return triangulate_loop(loop, labels, ();
+		reverse = twice_signed_area(loop) < 0)
 end
 """    triangulate_face_fast(face; labels)
 Triangulates a 3d loop, using fast projection (coordinate-elimination).
@@ -273,4 +349,4 @@ function triangulate_convex_face(pts; direction = nothing,
 end
 
 #»»1
-end # module LibTriangle
+end # module Triangulation

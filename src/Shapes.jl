@@ -1,7 +1,7 @@
 isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
-isdefined(@__MODULE__, :LibTriangle) || include("LibTriangle.jl")
+isdefined(@__MODULE__, :Triangulation) || include("Triangulation.jl")
 """    Shapes
 
 A module encapsulating types and methods for bidimensional shapes.
@@ -15,7 +15,7 @@ using ..BasicGeometry: orient2, point_in_segment,
 	FiniteVector, FiniteVectorArray, twice_signed_area
 using ..SpatialSorting
 using ..ConvexHull: convex_hull_list
-using ..LibTriangle
+using ..Triangulation
 
 using LinearAlgebra
 using StaticArrays
@@ -208,25 +208,6 @@ loops(p::PolygonXor) = Iterators.accumulate(paths(p);
 end
 
 #««2 Loop hierarchy
-"""    point_in_loop(point, loop)
-Location of the `point` relative to the closed `loop`:
-+1 if inside, 0 if on the loop, -1 if outside.
-"""
-function point_in_loop(point, loop)
-	isempty(loop) && return -1
-	inside = -1
-	a = last(loop)
-	for b in loop
-		d = orient2(a, b, point)
-		if iszero(d)
-			point_in_segment(a, point, b; d) && return 0
-		elseif (a[2] > point[2]) ≠ (b[2] > point[2])
-			((d > 0) == (b[2] > a[2])) && (inside = -inside)
-		end
-		a = b
-	end
-	return inside
-end
 """    loop_hierarchy(paths)
 
 Given simple pairwise non-intersecting loops, return the tree structure
@@ -305,58 +286,6 @@ function identify_polygons(s::PolygonXor)
 end
 
 #««2 Triangulation and reconstruction from triangles
-"""    interior_point(poly; orientation=orientation(poly))
-Returns one point in the given `poly` (given as a list of points).
-"""
-function interior_point(loop)
-	points = FiniteVectorArray{2,Float64}(loop)
-	n = length(points)
-	@assert(n ≥ 3) # we won't store loops below this
-	j = argmin(points)
-	i = j == 1 ? n : j - 1
-	k = j == n ? 1 : j + 1
-	a, b, c = @inbounds points[i], points[j], points[k]
-	d = orient2(a, b, c)
-	iszero(d) && throw(ArgumentError("cusp on polygonal loop"))
-	if d < 0
-		a, c = c, a
-	end
-
-	max_score, h = findmax(eachindex(points)) do h
-		h ∈ (i, j, k) && return -1.0
-		p = points[h]
-		# we forced the triangle (abc) to be ↺:
-		orient2(a, b, p) ≤ 0 && return -1.0
-		orient2(b, c, p) ≤ 0 && return -1.0
-		return orient2(c, a, p)
-	end
-	p = max_score < 0 ? a + ((b - a) + (c - a)) / 3 :
-		b + (@inbounds points[h] - b) / 2
-	point_in_loop(p, points) > 0 && return FiniteVector{2,Float64}(isfinite, p)
-	throw(ArgumentError("no interior point found for polygon"))
-end
-function triangulate_with_holes(outer, holes, labels=nothing; appendto=nothing)
-	LibTriangle.check_loop(outer)
-	if isnothing(labels)
-		labels = Vertex(1):Vertex(length(outer) + sum(length, holes; init = 0))
-	end
-	hole_seeds = map(holes) do h
-		LibTriangle.check_loop(h)
-		return interior_point(h)
-	end
-	all_rings = Iterators.flatten(((outer,), holes))
-	# compute the ranges of all rings, using logic similar to `loops`:
-	ring_ranges = Iterators.accumulate(all_rings; init=1:0) do prev, ring
-		stop = last(prev)
-		return (stop + 1):(stop + length(ring))
-	end
-	# use this to compute all the edges:
-	edges = Iterators.flatten(
-		((i, i == last(r) ? first(r) : i + 1) for i in r)
-		for r in ring_ranges)
-	return LibTriangle.triangulate(Iterators.flatten(all_rings), labels;
-		edges, holes = hole_seeds, appendto)
-end
 function triangulate(m::PolygonXor; appendto = NTuple{3,Vertex}[])
 	loop_map = identify_polygons(m)
 	ring_ranges = collect(loops(m))
@@ -369,7 +298,7 @@ function triangulate(m::PolygonXor; appendto = NTuple{3,Vertex}[])
 		holes = @view paths(m)[hole_ids]
 		labels = reduce(vcat, (ring_ranges[ring_id],
 			(@view ring_ranges[hole_ids])...))
-		triangulate_with_holes(outer, holes, labels; appendto)
+		Triangulation.triangulate_loop(outer, labels, holes; appendto)
 	end
 	return appendto
 end
