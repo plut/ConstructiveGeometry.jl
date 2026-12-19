@@ -6,7 +6,7 @@
 module BasicGeometry
 using LinearAlgebra
 using StaticArrays
-import Triangulate
+using FixedPointNumbers
 
 #««1 Ad-hoc types
 #««2 misc.: uniquesort, canonicalize
@@ -307,15 +307,25 @@ end
 @noinline function _orient2_exact(::Type{T}, a, b, c) where{T}
 	exact = det2(T, a, b, c)
 	d = Float64(exact)
-	return iszero(d) && !iszero(exact) ? copysign(nextfloat(0.0), d) : d
+	return iszero(d) && !iszero(exact) ? copysign(nextfloat(0.0), exact) : d
 end
 """    twice_signed_area(points, [path = eachindex(points)])
 What's written on the tin.
 """
 function twice_signed_area(points, path = eachindex(points))
-	a = points[firstindex(path)]
-	vectors = (b .- a for b in Iterators.drop(points, 1))
-	sum(wide_det2(u, v) for (u, v) in zip(vectors, Iterators.drop(vectors, 1)))
+	if length(path) < 3
+		z = zero(eltype(eltype(points)))
+		return zero(wide_mul(z, z))
+	end
+	loop = (points[i] for i in path)
+	a = first(loop)
+	vectors = (b - a for b in Iterators.drop(loop, 1))
+	head, tail = first(vectors), Iterators.drop(vectors, 1)
+	init = (head, zero(wide_det2(head, head)))
+	_, area = foldl(tail; init) do (u, a), v
+		(v, a + wide_det2(u, v))
+	end
+	return area
 end
 
 signed_area(points, path = eachindex(points)) =
@@ -398,12 +408,12 @@ Given a posiive vector v (max - min of bbox), returns the axis of
 minimal extent, preserving orientation."""
 function min_axis(v)
 	v1, v2, v3 = FiniteVector{3}(v)
-	if a1 < a2 && a1 < a3
-		return v[1] > 0 ? 1 : -1
-	elseif a2 < a3
-		return v[2] > 0 ? 2 : -2
+	if v1 < v2 && v1 < v3
+		return 1
+	elseif v2 < v3
+		return 2
 	else
-		return v[3] > 0 ? 3 : -3
+		return 3
 	end
 end
 	
@@ -442,7 +452,7 @@ function plane_normal(pts)
 	# we run multiple passes on this iterator, so must collect if needed:
 	points = FiniteVectorArray{3,Float64}(pts)
 	# now the length is known:
-	length(points) >= 3 || throw(ArgumentError("need at least three points"))
+	length(points) ≥ 3 || throw(ArgumentError("need at least three points"))
 	a = first(points)
 	scale = maximum(p -> maximum(abs, p - a), points)
 	iszero(scale) && throw(ArgumentError("all points coincide"))

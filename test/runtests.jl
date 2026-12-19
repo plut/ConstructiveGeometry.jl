@@ -314,10 +314,12 @@ end
 # 
 # #»»
 # end#»»
-include("clipper-offsets.jl")
 include("named-indices.jl")
 include("equivalence.jl")
+include("treaps.jl")
+include("clipper-offsets.jl")
 include("hulls.jl")
 include("spatial.jl")
-include("treaps.jl")
 include("snap-rounding.jl")
+include("triangle-intersections.jl")
+include("shapes.jl")
