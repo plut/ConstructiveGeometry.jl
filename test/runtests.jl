@@ -1,22 +1,23 @@
-using ConstructiveGeometry
-using Test
-using StaticArrays
-using LinearAlgebra
-
-G = ConstructiveGeometry
+#  using ConstructiveGeometry
+#  using Test
+#  using StaticArrays
+#  using LinearAlgebra
+#  
+#  G = ConstructiveGeometry
 
 include("named-indices.jl")
 include("equivalence.jl")
 include("treaps.jl")
+include("operators.jl")
 
 include("basic-geometry.jl")
 include("spatial.jl")
 include("hulls.jl")
-include("triangulations.jl")
+include("triangulation.jl")
 include("snap-rounding.jl")
 
-include("clipper-offsets.jl")
-include("shapes.jl")
+#  include("clipper-offsets.jl")
+#  include("shapes.jl")
 include("triangle-intersections.jl")
 
 # vim: noet ts=2 fmr=««,»»
