@@ -252,7 +252,9 @@ end
 @inline wide_norm(u) = sum(x->wide_mul(x, x), u)
 
 #««1 Planar geometry
-#««2 Determinants
+#««2 Basic functions: norm, determinant, orientation
+@inline norm²(x) = sum(abs2, x)
+@inline distance²(x, y) = norm²(x .- y)
 Base.@propagate_inbounds det2(u, v) = u[1] * v[2] - u[2] * v[1]
 Base.@propagate_inbounds det2(a, b, c) =
 	det2((b[1] - a[1], b[2] - a[2]), (c[1] - a[1], c[2] - a[2]))

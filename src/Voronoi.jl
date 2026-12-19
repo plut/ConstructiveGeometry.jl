@@ -1,3 +1,4 @@
+isdefined(@__MODULE__, :Triangulation) || include("Triangulation.jl")
 # With some ideas taken from VRONI as described by [Huber 2008]:
 # https://www.sciencedirect.com/science/article/pii/S0925772101000037
 # https://www.sthu.org/research/publications/files/mscthesis.pdf
@@ -22,11 +23,9 @@ using LinearAlgebra
 # using Random
 using Printf
 using HypergeometricFunctions
-# module LibTriangle
-# 	using Triangle
-# end
 
-include("LibTriangle.jl"); using .LibTriangle
+using ..BasicGeometry: det2, norm², line_intersection
+using ..Triangulation
 include("CornerTables.jl")
 using .CornerTables
 import .CornerTables: triangulation
@@ -61,22 +60,10 @@ struct PointInSegment <: GeometryException end
 struct NotImplemented <: GeometryException end
 struct ConcurrentLines <: GeometryException end
 
-@inline det2(u,v) = u[1]*v[2]-u[2]*v[1]
-@inline det2(u,v,w) = det2(v-u, w-u)
-@inline norm²(v) = v[1]^2+v[2]^2
-@inline unit(v) = v/√(norm²(v))
-@inline distance²(a,b) = norm²(a-b)
 @inline quarterturn(v) = SA[-v[2], v[1]]
 @inline sqrtp(x) = √(max(x,zero(x)))
 
 const Segment{T} = NTuple{2,<:AbstractVector{T}}
-
-function lineinter(a,b,c,d)
-	D = det2(a-b, c-d)
-	t = det2(a-c, c-d)
-	z = a+(t/D)*(b-a)
-	return z
-end
 
 function segdistance²(a,b,c)
 	ab,ac = b-a,c-a
@@ -144,21 +131,6 @@ end
 # a ↔ rmin
 # x = norm(b.tangent) * √(r-rmin)
 # r = rmin + (x/norm(b.tangent))^2
-
-# Triangulation via libtriangle««2
-function triangulate_loop(points, idx)
-	return LibTriangle.triangulation(points, idx)
-# 	n = length(idx)
-# # 	for (p,i) in zip(points, idx)
-# # 		println("$(p[1])\t$(p[2])\t$i")
-# # 	end
-# 	vmat = Float64[ p[j] for p in points, j in 1:2 ]
-# 	elist = Int[ idx[mod1(i+j,n)] for j in 1:n, i in 0:1]
-# # 	println("vmat=",vmat)
-# # 	println("idx=",idx)
-# # 	println("elist=",elist)
-# 	return LibTriangle.constrained_triangulation(vmat, idx, elist)
-end
 
 # Separators (parametrized bisectors) ««1
 # Segment positions and branches««2
@@ -295,7 +267,7 @@ Given `separator(a,b)`, returns `separator(b,a)`, i.e. such that
 # Constructors ««2
 function Separator(a::AbstractVector, b::AbstractVector)# two points««
 	c = SVector{2}(a+b)/2
-	d = √(distance²(a,b))
+	d = √(norm²(a .- b))
 	u = quarterturn(a-b)/(d)
 	# guarantee: ‖tangent‖ = 1
 	return Separator(c, u, zero(u), d/2)
@@ -326,15 +298,15 @@ function Separator((p1,q1)::Segment, (p2,q2)::Segment)#««
 	if iszero(d) # special case: parallel separator
 		l = det2(p1q1, p2-p1)
 		(l < 0) && ((p1, q1, p1q1, l) = (q1, p1, -p1q1, -l))
-		u = unit(p1q1); l = det2(u, p2-p1)
+		u = normalize(p1q1); l = det2(u, p2-p1)
 		return Separator((p1+p2)/2, u, SA[oftype(l, NaN), oftype(l, NaN)], l/2)
 	end
 	# both segments are un-ordered, so we swap p2, q2 if needed:
 	d < 0 && ((p2q2, p2, q2, d) = (-p2q2, q2, p2, -d))
-	c = lineinter(p1, q1, p2, q2)
+	c = line_intersection(p1, q1, p2, q2)
 	u1, u2 = √(norm²(p2q2))*p1q1/d, √(norm²(p1q1))*p2q2/d
 	((xm, ym), (xp, yp)) = segments_quadrants((p1,q1), (p2,q2))
-	return Separator(lineinter(p1,q1,p2,q2),
+	return Separator(c,
 		(xp-xm)/2 * u1 + (yp-ym)/2 * u2,
 		(xp+xm)/2 * u1 + (yp+ym)/2 * u2,
 		zero(d))
@@ -1617,7 +1589,7 @@ function extrude_sloped(v::VoronoiDiagram, mesh, ax1, ax2, atol)#««
 	@assert ax1.r < ax2.r
 	aff = Affine3(ax1.r=>ax1.z, ax2.r=>ax2.z)
 	for (c, elist, tlist) in chain_contour(v, ax1.chains, ax2.chains)
-		cellpoints = Int64[] # this will be passed to LibTriangle
+		cellpoints = Int64[] # this will be passed to Triangulation
 # 		println("\e[35;7min cell $c: $elist, $tlist\e[m")
 		for (e, t) in zip(elist, tlist) #(edge, edgetype)
 			ep = edgepoints(v, mesh, e, t, ax1, ax2, aff, atol)

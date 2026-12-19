@@ -11,7 +11,7 @@ Exported types: `PolygonXor`
 Useful functions:
 """
 module Shapes
-using ..BasicGeometry: orient2, point_in_segment,
+using ..BasicGeometry: orient2, norm², point_in_segment,
 	FiniteVector, FiniteVectorArray, twice_signed_area
 using ..SpatialSorting
 using ..ConvexHull: convex_hull_list
@@ -25,8 +25,6 @@ using DataStructures # SortedSet
 import Clipper
 
 #««1 Basic types
-norm²(x) = x[1]*x[1]+x[2]*x[2]
-distance²(x,y) = norm²(x-y)
 # @inline det(u::StaticVector{2}, v::StaticVector{2}) =
 # 	@inbounds u[1]*v[2]-u[2]*v[1]
 # @inline det(p::StaticVector{2}, q::StaticVector{2}, r::StaticVector{2}) =
@@ -561,7 +559,7 @@ function triangulate_between(poly1, poly2, start1=1, start2=1)
 #»»
 	# computing diagonal distances to find the smallest one:««
 	distance(pt, path, i) =
-		i > length(path) ? Big : distance²(pt, path[i])
+		i > length(path) ? Big : norm²(pt .- path[i])
 
 	closest(pt, poly, status) =
 		findmin([distance(pt, poly[i], status[i]+1) for i in eachindex(poly)])
