@@ -5,7 +5,7 @@ using LinearAlgebra
 using ..EquivalenceStructures
 using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
 	FiniteVector, FiniteVectorArray, canonicalize,
-	segments_intersect, point_in_segment
+	segments_intersect, point_in_segment, twice_signed_area
 using ..SpatialSorting
 
 using StaticArrays
@@ -200,7 +200,7 @@ function triangulate_loop(outer, labels=nothing, holes = ();
 		appendto=nothing, reverse::Bool=false)
 	check_loop(outer)
 	if isnothing(labels)
-		labels = (1:length(outer)+sum(length, holes))
+		labels = UnitRange{Int32}((1:length(outer)+sum(length, holes; init = 0)))
 	end
 	hole_seeds = map(holes) do h
 		check_loop(h)
@@ -339,13 +339,7 @@ function triangulate_convex_face(pts; direction = nothing,
 		return push!(faces, ntuple(k->ids[t[k]], Val(3)))
 	end
 	# FIXME. (later) we will use nicer `Triangulate` wrappers!
-	input = Triangulate.TriangulateIO()
-	input.pointlist = Float64[q[j] for j in 1:2, q in proj]
-	mesh, _ = Triangulate.triangulate("Q", input)
-	for t in eachcol(mesh.trianglelist)
-		push!(faces, ntuple(k->ids[t[k]], Val(3)))
-	end
-	return faces
+	return triangulate(proj, ids)
 end
 
 #»»1
