@@ -5,91 +5,68 @@ Generic Boolean functions on several inputs;
 used for simplifying boolean CSG operations."""
 module Predicates
 using StaticArrays
-using .BasicGeometry: _throw_argerror, _throw_dimmismatch
+using ..BasicGeometry: _throw_argerror, _throw_dimmismatch
 
 
-#««1 Truth tables
-#««2 `StaticBitVector`
+#««1 `StaticBitVector`
 const WORD_BITS = 8 * sizeof(UInt)
 const WORD_MASK = WORD_BITS - 1
 const WORD_SHIFT = trailing_zeros(WORD_BITS)
-"""    StaticBitVector{N,K}
+"""    StaticBitVector{B,K}
 
-An immutable, stack-allocated vector of `N` bits,
-packed into `K = cld(N, 64)` words."""
-struct StaticBitVector{N,K} <: StaticVector{N,Bool}
-	data::NTuple{K,UInt}
-	StaticBitVector{N,K}(words::NTuple{K,Integer}) where{N,K} =
-		(@assert cld(N, WORD_BITS) == K; new{N,K}(words))
+An immutable, stack-allocated vector of `B` bits,
+packed into `K = cld(B, 64)` words."""
+struct StaticBitVector{B,K} <: StaticVector{B,Bool}
+	words::NTuple{K,UInt}
+	StaticBitVector{B,K}(words::NTuple{K,Unsigned}) where{B,K} =
+		(@assert cld(B, WORD_BITS) == K; new{B,K}(NTuple{K,UInt}(words)))
 end
-StaticBitVector{N}(words::NTuple{K,Integer}) where{N,K} =
-	StaticBitVector{N,K}(words)
-StaticBitVector{N}(words::Integer...) where{N} = StaticBitVector{N}(words)
+StaticBitVector{B}(words::NTuple{K,Integer}) where{B,K} =
+	StaticBitVector{B,K}(words)
+StaticBitVector{B}(words::Integer...) where{B} = StaticBitVector{B}(words)
 
-@inline function StaticBitVector{N}(itr) where{N}
-	words = ntuple(_ -> zero(UInt), Val(cld(N, WORD_BITS)))
+@inline function StaticBitVector{B}(itr) where{B}
+	words = ntuple(_ -> zero(UInt), Val(cld(B, WORD_BITS)))
 	count = 0
 	for (i, x) in enumerate(itr)
-		count = i; count > N && break
+		count = i; count > B && break
 		j = i - 1
 		n = 1 + (j >> WORD_SHIFT)
 		w = words[n] | (UInt(Bool(x)) << (j & WORD_MASK))
 		words = Base.setindex(words, w, n)
 	end
-#  	@assert(count == N, "must take $N parameters")
-	count ≠ n && _throw_argerror("must take ", N, " parameters, found ", count)
-	return StaticBitVector{N}(words)
+#  	@assert(count == B, "must take $B parameters")
+	count ≠ B && _throw_argerror("must take ", B, " parameters, found ", count)
+	return StaticBitVector{B}(words)
 end
 @inline function Base.getindex(a::StaticBitVector, i::Int)
 	@boundscheck checkbounds(a, i)
 	j = i - 1
-	w = @inbounds a.data[1 + (j >> WORD_SHIFT)]
+	w = @inbounds a.words[1 + (j >> WORD_SHIFT)]
 	@inbounds return isodd(w >> (j & WORD_MASK))
 end
 
-#««2 `TruthTable`
-"""    MAX_TABLE_INPUTS
-
-The maximum number of inputs for which truth tables are used."""
-const MAX_TABLE_INPUTS = 8
-
-"""    TruthTable{N}(values::AbstractVector{Bool})
-
-Packed explicit truth table over `N` inputs.
-"""
-struct TruthTable{N,B<:AbstractVector{Bool}} <: AbstractPredicate
-	bits::B
-	function TruthTable{N}(bits::B) where{N,B<:AbstractVector{Bool}}
-		@assert 0 ≤ N ≤ MAX_TABLE_INPUTS
-		length(bits) ≠ (1 << N) &&
-			_throw_dimmismatch("Expected ", 1<<N, " bits, got ", length(bits))
-		return new{N,B}(bits)
-	end
-end
-arity(::TruthTable{N}) where{N} = N
-
-@inline function TruthTable(bits::B) where{B<:AbstractVector{Bool}}
-	n = length(bits)
-	!ispow2(n) && _throw_argerror("needs power-of-two entries, got ", n)
-	return TruthTable{trailing_zeros(n)}(bits)
-end
-
-function pack_bits(bits, arity)
+function pack_bits(bits)
 	row = 0
-	count = 0
+#  	count = 0
+	# FIXME: we probably don't need to check for arity, but verify that!
 	for (j, b) in enumerate(bits)
-		count = j
+#  		count = j
 		row|= Int(Bool(b)) << (j-1)
 	end
-	_check_arity(arity, count)
+#  	_check_arity(arity, count)
 	return row
 end
-pack_bits(bits::StaticBitVector{N}) where{N} =
-	(@assert(N < WORD_BITS); return Int(@inbounds bits.data[1]))
-(t::TruthTable)(bits) = @inbounds t.bits[1 + pack_index(bits, arity(t))]
+
+pack_bits(bits::StaticBitVector{B}) where{B} =
+	(@assert(B ≤ WORD_BITS); return UInt(@inbounds bits.words[1]))
+"""    bit_eval(t::StaticBitVector, ints)
+
+Evaluates the truth table, given an iterator of `Bool` input."""
+@inline bit_eval(t::StaticBitVector, bits) = t[1 + pack_bits(bits)]
 
 #««1 Gate networks
-#««2 `GateNetwork`
+#««2 Design
 # Representing arbitrary predicates is done via a network
 # where the gates are `TruthTables`.
 # The networks is described in the following way:
@@ -105,138 +82,232 @@ pack_bits(bits::StaticBitVector{N}) where{N} =
 #  - TODO: handle the special case of coincident triangles!!
 #  - predicate composition with deduplication
 #  TODO: we need TruthTable to handle predicates with *up to N* values.
-const OP_AND        = UInt64(0x8) # 0b1000: x₁ ∧ x₂
-const OP_OR         = UInt64(0xe) # 0b1110: x₁ ∨ x₂
-const OP_XOR        = UInt64(0x6) # 0b0110: x₁ ⊻ x₂
-const OP_INHIBITION = UInt64(0x2) # 0b0010: x₁ ∧ ¬x₂
-"""    GateNetwork{N,K}
+#««2 `Gate` type
+const OP_AND     = UInt(0x8) # 0b1000: x₁ ∧ x₂
+const OP_OR      = UInt(0xe) # 0b1110: x₁ ∨ x₂
+const OP_XOR     = UInt(0x6) # 0b0110: x₁ ⊻ x₂
+const OP_INHIBIT = UInt(0x2) # 0b0010: x₁ ∧ ¬x₂
+
+"""    Gate{B,K,V}
+
+A single gate, encoded either in a `StaticBitVector{B,K}`,
+or as an associative function."""
+struct Gate{B,K,V<:AbstractVector{Int}}
+	assoc::Bool
+	lut::StaticBitVector{B,K}
+	inputs::V # length(inputs) is the arity
+end
+isassoc(gate::Gate) = gate.assoc
+arity(gate::Gate) = length(gate.inputs)
+"identity of the associative operator, if any."
+assoc_op(gate) = gate.lut.words[1]
+
+function evaluate(gate::Gate, wires::AbstractVector{Bool})
+	inputs = (wires[i] for i in gate.inputs)
+	!isassoc(gate) && return bit_eval(gate.lut, inputs)
+
+	w = assoc_op(gate)
+	w == OP_AND && return all(inputs)
+	w == OP_OR  && return any(inputs)
+	w == OP_XOR && return Base.reduce(xor, inputs; init=false)
+	w == OP_INHIBIT && return first(inputs) && !any(Iterators.drop(inputs, 1))
+	_throw_argerror("unknown boolean associative function: ", w)
+end
+"""    canonicalize(gate); canonicalize!(gate)
+
+If the gate is associative, reorder its inputs in ascending order.
+This simplifies identification of identical gates when composing."""
+function canonicalize!(gate::Gate)
+	if isassoc(gate)
+		if assoc_op(gate) == OP_INHIBIT
+			sort!(@view gate.inputs[2:end])
+		else
+			sort!(gate.inputs)
+		end
+	end
+	return gate
+end
+
+@inline collect_inputs(gate::Gate) =
+	Gate(gate.assoc, gate.lut, collect(gate.inputs))
+@inline canonicalize(gate::Gate) = canonicalize!(collect_inputs(gate))
+
+@inline rewire(gate::Gate, wire_map) =
+	Gate(gate.assoc, gate.lut, @view wire_map[gate.inputs])
+
+# Hashing
+#
+# Value-based equality and hashing, across various `AbstractVector{Int}` types:
+# thus, `Gate{B,K,SubArray}` and `Gate{B,K,Vector{Int}}` can be used
+# interchangeably in Dict lookups.
+Base.:(==)(a::Gate, b::Gate) = (a.assoc == b.assoc) &&
+	(a.lut == b.lut) && (a.inputs == b.inputs)
+
+Base.hash(g::Gate, h::UInt) =
+	hash(g.assoc, hash(g.inputs, hash(g.lut, h)))
+
+# Another possible track (put until much later for now):
+# The `inputs::V` type causes some headaches for hashing;
+# we don't want to store mutable, allocated vectors as keys in a hash
+# table, where they can later be modified through another mutable ref!
+# Instead, we first hash gates to the `isbits` `GateKey` type,
+# then use comparison to find the correct matching gate:
+
+
+#««2 `GateNetwork` type
+"""    GateNetwork
 
 A representation of a predicate as a vector of gates,
-with each gate having a maximum of `N` inputs.
+with each gate having a maximum of 6 inputs.
+
+`B` is always `1<<N`.
+`K` is always `(1<<N) / WORD_BITS`.
 """
-struct GateNetwork{N,K}
+struct GateNetwork{N,B,K} <: AbstractVector{Gate{B,K,SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}}
 	arity::Int
+	assoc::BitVector
 	# Representations of the gates of the network
-	lut::Vector{StaticBitVector{N,K}}
-	gate_arity::Vector{Int}
+	lut::Vector{StaticBitVector{B,K}}
+	# End of the `inputs` slice allocated to this gate:
+	gate_offset::Vector{Int}
 	# Maps symbolic wires to inputs of the network, or outputs of the gates
 	inputs::Vector{Int}
-	# Invariants: length(lut) = length(gate_arity) = ngates
-	# length(inputs) = sum(gate_arity)
-	# maximum(inputs) ≤ arity + ngates
+	# Invariants:
+	#  * ngates == length(lut) == length(assoc) == length(gate_offset)
+	#  * if ngates > 0: last(gate_offset) == length(inputs)
+	#  * maximum(inputs) ≤ arity + length(lut)
 end
 arity(net::GateNetwork) = net.arity
-ngates(net::GateNetwork) = length(net.lut)
-nwires(net::GateNetwork) = arity(net) + ngates(net)
-function evaluate(net::GateNetwork, inputs;
-		wires::BitVector = BitVector(undef, nwires(net)))
-	arity(net) ≠ inputs && _throw_argerror("Bad arity")
-	view(wires, 1:arity(net)) .= inputs
-	start = arity(net) + 1
-	@inbounds for i in eachindex(net.lut)
-		# set wire (arity(net) + i) using the LUT
-		# and the inputs: wires[net.inputs[range]]
-		gate, a = net.lut[i], net.gate_arity[i]
+Base.size(net::GateNetwork) = (length(net.lut),)
+nwires(net::GateNetwork) = arity(net) + length(net)
 
+@inline _assoc_network(::Type{GateNetwork{N,B,K}}, marker, arity) where{N,B,K} =
+	GateNetwork{N,B,K}(arity, trues(1),
+		[StaticBitVector{B,K}(ntuple(_->marker, Val(K)))],
+		Int[arity], collect(1:arity))
+
+@inline _empty_network(::GateNetwork{N,B,K}, arity) where{N,B,K} =
+	GateNetwork{N,B,K}(arity, trues(0), StaticBitVector{B,K}[], Int[], Int[])
+@inline _wire_dict(::GateNetwork{N,B,K}) where{N,B,K} =
+	Dict{Gate{B,K,Vector{Int}},Int}()
+
+# Constructors (single-gate network): explicit function or assoc cases
+GateNetwork{N}(etc...) where{N} =
+	GateNetwork{N,1<<N,cld(1<<N,WORD_BITS)}(etc...)
+
+function GateNetwork{N,B,K}(f::Function, arity) where {N,B,K}
+	arity in 0:N || _throw_argerror("arity must be in 0:", N, ", got ", arity)
+	nrows = 1 << arity
+	lut = StaticBitVector{B}((i ≥ nrows ? false :
+		f((isodd(i >> b) for b in 0:(arity-1))...)) for i in 0:B-1)
+	return GateNetwork{N,B,K}(arity, falses(1), [lut], [arity], collect(1:arity))
 end
 
-# Gemini code:
-#  function eval_network(net::GateNetwork, leaf_bits::AbstractVector{Bool},
-#  		scratch::BitVector = BitVector(undef, net.n_leaves + length(net.arities)))
-#  	nl = Int(net.n_leaves)
-#  	@assert length(leaf_bits) == nl
-#  	@inbounds for i in 1:nl
-#  		scratch[i] = leaf_bits[i]
-#  	end
-#  	offset = 1
-#  	@inbounds for idx in eachindex(net.arities, net.luts)
-#  		a = net.arities[idx]
-#  		lut = net.luts[idx]
-#  		n = Int(abs(a))
-#  		if a ≥ 0
-#  			mask = 0
-#  			for i in 0:(n - 1)
-#  				mask |= Int(scratch[net.inputs[offset + i]]) << i
-#  			end
-#  			scratch[nl + idx] = isodd(lut >> mask)
-#  		else
-#  			op = UInt8(lut)
-#  			acc = scratch[net.inputs[offset]]
-#  			for i in 1:(n - 1)
-#  				b = scratch[net.inputs[offset + i]]
-#  				acc = isodd(op >> ((Int(b) << 1) | Int(acc)))
-#  			end
-#  			scratch[nl + idx] = acc
-#  		end
-#  		offset += n
-#  	end
-#  	return isempty(net.arities) ? scratch[1] : @inbounds(scratch[nl + length(net.arities)])
-#  end
+GateNetwork{N,B,K}(::typeof(all), arity) where{N,B,K} =
+	_assoc_network(GateNetwork{N,B,K}, OP_AND, arity)
+GateNetwork{N,B,K}(::typeof(any), arity) where {N,B,K} =
+	_assoc_network(GateNetwork{N,B,K}, OP_OR, arity)
+GateNetwork{N,B,K}(::typeof(xor), arity) where {N,B,K} =
+	_assoc_network(GateNetwork{N,B,K}, OP_XOR, arity)
+GateNetwork{N,B,K}(::typeof(setdiff), arity) where {N,B,K} =
+	_assoc_network(GateNetwork{N,B,K}, OP_INHIBIT, arity)
 
-#  mutable struct DAGBuilder{L}
-#  	leaves::Vector{L}
-#  	leaf_map::Dict{L, Int32}
-#  	gates::Vector{Gate}
-#  	inputs::Vector{Int32}
-#  	support::Vector{UInt64}                 # leaf support bitmask per wire (when ≤ 64 leaves)
-#  	cse::Dict{Tuple{Int16, UInt64, Vector{Int32}}, Int32}
-#  end
-#  
-#  function DAGBuilder{L}() where {L}
-#  	return DAGBuilder{L}(
-#  		L[], Dict{L, Int32}(), Gate[], Int32[], UInt64[],
-#  		Dict{Tuple{Int16, UInt64, Vector{Int32}}, Int32}(),
-#  	)
-#  end
-#  
-#  function add_leaf!(b::DAGBuilder{L}, leaf::L) where {L}
-#  	return get!(b.leaf_map, leaf) do
-#  		push!(b.leaves, leaf)
-#  		id = Int32(length(b.leaves))
-#  		push!(b.support, id ≤ 64 ? (UInt64(1) << (id - 1)) : typemax(UInt64))
-#  		return id
-#  	end
-#  end
 
-# Emit a gate with structural hash-consing (CSE)
-function emit_gate!(b::DAGBuilder, arity::Int16, lut::UInt64, wire_ids::Vector{Int32}, supp::UInt64)
-	# Canonicalize input order for commutative associative operators
-	key_inputs = (arity < 0 && lut ∈ (OP_AND, OP_OR, OP_XOR)) ? sort(wire_ids) : copy(wire_ids)
-	key = (arity, lut, key_inputs)
-	return get!(b.cse, key) do
-		start = Int32(length(b.inputs) + 1)
-		append!(b.inputs, key_inputs)
-		push!(b.gates, Gate(start, arity, lut))
-		push!(b.support, supp)
-		return Int32(length(b.support)) # wire ID in unified numbering (leaves + gates)
+Base.@propagate_inbounds function gate_range(net::GateNetwork, i::Int)
+	start = isone(i) ? one(eltype(net.gate_offset)) : net.gate_offset[i - 1] + 1
+	stop = net.gate_offset[i]
+	return start:stop
+end
+Base.@propagate_inbounds function Base.getindex(net::GateNetwork, i::Int)
+	@boundscheck checkbounds(net, i)
+	@inbounds begin
+		range = gate_range(net, i)
+		return Gate(net.assoc[i], net.lut[i], view(net.inputs, range))
 	end
 end
 
+function evaluate(net::GateNetwork, inputs;
+		wires::BitVector = BitVector(undef, nwires(net)))
+	a = arity(net)
+	a ≠ length(inputs) && _throw_argerror("Bad arity")
+	# FIXME: unpack inputs into the wires there, check arity at the end
+	view(wires, 1:a) .= inputs
+	@inbounds for (i, gate) in enumerate(net)
+		wires[a + i] = evaluate(gate, wires)
+	end
+	return last(wires)
+end
+#««2 Composition
+"""    push_gate!(net, gate, wire_id)
+Appends a single `gate` to the network, returning the wire id for its output.
+`wire_id` is a `Dict` mapping the net's gates to their output."""
+function push_gate!(net::GateNetwork, gate::Gate, wire_id)
+	g = canonicalize(gate) # allocates!
+	existing = get(wire_id, g, 0)
+	!iszero(existing) && return existing
 
-#««1 Transition logic
-# A (before → after) transition gives a Boolean function f a value in L₄,
-# (f(before) ‖ f(after)); L₄ = {00,01,10,11}.
-# We represent the missing knowledge about some values as a superposition,
-# i.e. a subset of values of L₄; this creates a 16-valued logic T.
-#
-# Evaluating a Boolean function (f(x₁, …, xₙ)) over T^n:
-# - for (z₁, …, zₙ) ∈ Tⁿ: write each zᵢ as a set Sᵢ ⊂ 2^L₄;
-#   - for each = (x₁‖y₁, …, xₙ‖yₙ) in the product of all Sᵢ:
-#     - let u = f(x₁, …, xₙ), v = f(y₁, …, yₙ), w = (u‖v).
-# - f(z₁, …, zₙ) is the set of all the w encountered.
-#
-# Encoding:
-# 0 1  2  3  4  5  6        7         8  9       10 11         12 …
-# ∅ 00 01 0? 10 ?0 {10,01} {10,01,00} 11 {11,00} ?1 {11,10,00} 1?
-#
-# From one digit zᵢ, recover all xᵢyᵢ:
-# with bits = representation as a bitvector of z
-# (bits(b,2) for b in findall(bits(z,4)))
-#
-# Then: interleaving to reconstitute x, y (!! we need intercal there?)
-# 
-# 
-#»»1
+	push!(net.assoc, g.assoc)
+	push!(net.lut, g.lut)
+	append!(net.inputs, g.inputs)
+	push!(net.gate_offset, length(net.inputs))
+	
+	output = nwires(net) # our new output wire
+	wire_id[g] = output
+	return output
+end
+"""    rewire!(dest, src, input_wires)
+Rewires `src` into `dest`, translating the wires.
+ - `input_wires`: list of `dest` labels for the input wires of `src`;
+ - `wire_id`: Dict from `dest`'s canonicalized gate to their output wire id.
+
+Optional:
+ - `wire_map`: an `Int[]` buffer translating wires from `src` to `dest`.
+"""
+function rewire!(dest::GateNetwork, src::GateNetwork, input_wires, wire_id;
+		wire_map = sizehint!(Int[], nwires(src)))
+	a = arity(src)
+	length(input_wires) ≠ a &&
+		_throw_argerror("Expected ", a, " input wires; got ", length(input_wires))
+	# Maps the wires of `src` to the destination
+	resize!(wire_map, nwires(src))
+	copyto!(wire_map, 1, input_wires, 1, a)
+
+	@inbounds for (i, gate) in enumerate(src)
+		g = rewire(gate, wire_map)
+		wire_map[a + i] = push_gate!(dest, g, wire_id)
+	end
+
+	return last(wire_map)
+end
+
+"""    compose(outer, children, input_maps)
+
+Builds the composed predicate, where `children` is an iterator of
+predicates and `input_maps[i]` is the map from the inputs of
+`children[i]` into the global inputs of the returned predicate.
+"""
+function compose(outer::GateNetwork, children, input_maps;
+		new_arity = maximum(Iterators.flatten(input_maps); init = 0))
+
+	n = length(children)
+	a = arity(outer)
+	n ≠ a && _throw_argerror("Expected ", a, ", got ", n)
+	n ≠ length(input_maps) && _throw_argerror("Expected ", n, ", got ",
+		length(input_maps))
+
+	dest = _empty_network(outer, new_arity)
+	wire_id = _wire_dict(dest)
+	# local to global wire renaming map. We reuse the allocated buffer
+	# across calls:
+	wire_map = Int[]
+
+	# rewire onto dest, first all the children, then the outer network:
+	children_output = [rewire!(dest, child, m, wire_id; wire_map)
+		for (child, m) in zip(children, input_maps)]
+	rewire!(dest, outer, children_output, wire_id; wire_map)
+
+	return dest
+end
 #»»1
 
-end # module Predicate
+end # module Predicates
