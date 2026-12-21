@@ -11,6 +11,7 @@ using FixedPointNumbers
 #««1 Ad-hoc types
 #««2 misc.: uniquesort, canonicalize
 @noinline _throw_argerror(etc...) = throw(ArgumentError(string(etc...)))
+@noinline _throw_dimmismatch(etc...) = throw(DimensionMismatch(string(etc..)))
 """    uniquesort!(list; by=identity)
 
 Equivalent to unique!(sort!(list))."""
