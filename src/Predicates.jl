@@ -7,7 +7,6 @@ module Predicates
 using StaticArrays
 using ..BasicGeometry: _throw_argerror, _throw_dimmismatch
 
-
 #««1 `StaticBitVector`
 const WORD_BITS = 8 * sizeof(UInt)
 const WORD_MASK = WORD_BITS - 1
@@ -21,11 +20,11 @@ struct StaticBitVector{B,K} <: StaticVector{B,Bool}
 	StaticBitVector{B,K}(words::NTuple{K,Unsigned}) where{B,K} =
 		(@assert cld(B, WORD_BITS) == K; new{B,K}(NTuple{K,UInt}(words)))
 end
-StaticBitVector{B}(words::NTuple{K,Integer}) where{B,K} =
+StaticBitVector{B}(words::NTuple{K,Unsigned}) where{B,K} =
 	StaticBitVector{B,K}(words)
-StaticBitVector{B}(words::Integer...) where{B} = StaticBitVector{B}(words)
+StaticBitVector{B}(words::Unsigned...) where{B} = StaticBitVector{B}(words)
 
-@inline function StaticBitVector{B}(itr) where{B}
+@inline function _from_bits(::Type{StaticBitVector{B}}, itr) where{B}
 	words = ntuple(_ -> zero(UInt), Val(cld(B, WORD_BITS)))
 	count = 0
 	for (i, x) in enumerate(itr)
@@ -39,6 +38,13 @@ StaticBitVector{B}(words::Integer...) where{B} = StaticBitVector{B}(words)
 	count ≠ B && _throw_argerror("must take ", B, " parameters, found ", count)
 	return StaticBitVector{B}(words)
 end
+StaticBitVector{B}(itr) where {B} = _from_bits(StaticBitVector{B}, itr)
+StaticBitVector{B}(a::AbstractArray) where {B} =
+	_from_bits(StaticBitVector{B}, a)
+StaticBitVector{B}(gen::Base.Generator) where {B} =
+	_from_bits(StaticBitVector{B}, gen)
+StaticBitVector{B}(t::Tuple) where {B} = _from_bits(StaticBitVector{B}, t)
+
 @inline function Base.getindex(a::StaticBitVector, i::Int)
 	@boundscheck checkbounds(a, i)
 	j = i - 1
@@ -237,12 +243,48 @@ function evaluate(net::GateNetwork, inputs;
 	end
 	return last(wires)
 end
-#««2 Composition
+#««1 Composition
+@inline assoc_extend!(inputs, op, net::GateNetwork, wire) =
+	assoc_extend_ok!(inputs, op, net, wire) || push!(inputs, wire)
+@inline function assoc_extend_ok!(inputs, op, net::GateNetwork, wire)
+	j = wire - arity(net)
+	j ≤ 0 && return false
+	gate = net[j]
+	isassoc(gate) || return false
+	assoc_op(gate) == op || return false
+	append!(inputs, gate.inputs)
+	return true
+end
+
+"""    flatten(net, gate)
+
+Absorbs any children associative gates into `gate` if possible.
+In all cases, returns an equivalent gate, with true `Vector` inputs.
+"""
+function flatten(net::GateNetwork, gate::Gate)
+	!isassoc(gate) && return collect_inputs(gate)
+	a = arity(net)
+	inputs = sizehint!(Int[], length(gate.inputs))
+	
+	if assoc_op(gate) == OP_INHIBIT
+		# Flattening first input: (x \ y) \ z = x \ y \ z
+		assoc_extend!(inputs, OP_INHIBIT, net, first(gate.inputs))
+		# Flattening tail: x \ (y  ∨ z) = x \ y \ z
+		for wire in Iterators.drop(gate.inputs, 1)
+			assoc_extend!(inputs, OP_OR, net, wire)
+		end
+	else
+		for wire in gate.inputs
+			assoc_extend!(inputs, assoc_op(gate), net, wire)
+		end
+	end
+	return Gate(true, gate.lut, inputs)
+end
 """    push_gate!(net, gate, wire_id)
 Appends a single `gate` to the network, returning the wire id for its output.
 `wire_id` is a `Dict` mapping the net's gates to their output."""
 function push_gate!(net::GateNetwork, gate::Gate, wire_id)
-	g = canonicalize(gate) # allocates!
+	g = canonicalize!(flatten(net, gate)) # allocates!
 	existing = get(wire_id, g, 0)
 	!iszero(existing) && return existing
 
@@ -279,7 +321,6 @@ function rewire!(dest::GateNetwork, src::GateNetwork, input_wires, wire_id;
 
 	return last(wire_map)
 end
-
 """    compose(outer, children, input_maps)
 
 Builds the composed predicate, where `children` is an iterator of

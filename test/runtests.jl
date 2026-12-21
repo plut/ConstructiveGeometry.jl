@@ -9,6 +9,7 @@ include("named-indices.jl")
 include("equivalence.jl")
 include("treaps.jl")
 include("operators.jl")
+include("predicates.jl")
 
 include("basic-geometry.jl")
 include("spatial.jl")
