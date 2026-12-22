@@ -52,6 +52,26 @@ StaticBitVector{B}(t::Tuple) where {B} = _from_bits(StaticBitVector{B}, t)
 	@inbounds return isodd(w >> (j & WORD_MASK))
 end
 
+#««2 `Transition` type
+module Transitions
+@enum Transition::UInt8 begin
+	Zero = 0b00
+	Fall = 0b01
+	Rise = 0b10
+	One  = 0b11
+end
+export Transition
+Transition(b::Bool) = b ? One : Zero
+Base.zero(::Type{Transition}) = Zero
+Base.one(::Type{Transition}) = One
+
+Base.:(&)(a::Transition, b::Transition) = Transition(UInt8(a) & UInt8(b))
+Base.:(|)(a::Transition, b::Transition) = Transition(UInt8(a) | UInt8(b))
+Base.:(⊻)(a::Transition, b::Transition) = Transition(UInt8(a) ⊻ UInt8(b))
+Base.:(~)(a::Transition) = One ⊻ a
+end
+using .Transitions
+#««2 Evaluation
 function pack_bits(bits)
 	row = 0
 #  	count = 0
@@ -66,16 +86,45 @@ end
 
 pack_bits(bits::StaticBitVector{B}) where{B} =
 	(@assert(B ≤ WORD_BITS); return UInt(@inbounds bits.words[1]))
-"""    bit_eval(t::StaticBitVector, ints)
+"""    bit_eval(t::StaticBitVector, inputs)
 
-Evaluates the truth table, given an iterator of `Bool` input."""
-@inline bit_eval(t::StaticBitVector, bits) = t[1 + pack_bits(bits)]
+Evaluates the truth table, given an iterator of either `Bool` or `Transition`
+inputs."""
+@inline bit_eval(t::StaticBitVector, bits) = bit_eval(eltype(bits), t, bits)
+@inline bit_eval(::Type{Bool}, t::StaticBitVector, bits) =
+	t[1 + pack_bits(bits)]
 
-#««1 Gate networks
+@inline function bit_eval(::Type{Transition}, t::StaticBitVector, bits)
+	row0 = row1 = 0
+	for (j, b) in enumerate(bits)
+		u = UInt8(b)
+		row0|= Int(isodd(u)) << (j-1)
+		row1|= Int(isodd(u>>1)) << (j-1)
+	end
+	bit0 = UInt8(t[1 + row0])
+	bit1 = (row0 == row1) ? bit0 : UInt8(t[1 + row1])
+	return Transition(bit0 | (bit1 << 1))
+end
+
+
+#Short-circuiting Boolean evaluation
+"""    foldl_until(init, op, itr; stop = nothing)
+Folds `itr`'s values, using the `op` operator, lazily returning `stop` if found.
+"""
+@inline function foldl_until(init, op, itr; stop = nothing)
+	acc = init
+	for x in itr
+		acc == stop && break
+		acc = op(acc, x)
+	end
+	return acc
+end
+
+#««1 Boolean circuits
 #««2 Design
-# Representing arbitrary predicates is done via a network
+# Representing arbitrary predicates is done via a circuit
 # where the gates are `TruthTables`.
-# The networks is described in the following way:
+# The circuit is described in the following way:
 #  - a list of gates, encoded homogeneously as truth tables;
 #  - a list of numeric labels of wires, where wires 1:N are the inputs,
 #    and wire N+i is the output of the i-th gate;
@@ -108,15 +157,19 @@ arity(gate::Gate) = length(gate.inputs)
 "identity of the associative operator, if any."
 assoc_op(gate) = gate.lut.words[1]
 
-function evaluate(gate::Gate, wires::AbstractVector{Bool})
+@inline evaluate(gate::Gate, wires::AbstractVector{T}) where{T} =
+	evaluate(T, gate, wires)
+function evaluate(::Type{T}, gate::Gate, wires) where{T}
 	inputs = (wires[i] for i in gate.inputs)
-	!isassoc(gate) && return bit_eval(gate.lut, inputs)
+	!isassoc(gate) && return bit_eval(T, gate.lut, inputs)
 
 	w = assoc_op(gate)
-	w == OP_AND && return all(inputs)
-	w == OP_OR  && return any(inputs)
-	w == OP_XOR && return Base.reduce(xor, inputs; init=false)
-	w == OP_INHIBIT && return first(inputs) && !any(Iterators.drop(inputs, 1))
+	w == OP_AND && return foldl_until(one(T), &, inputs; stop = zero(T))
+	w == OP_OR  && return foldl_until(zero(T), |, inputs; stop = one(T))
+	w == OP_XOR && return foldl_until(zero(T), ⊻, inputs; stop = nothing)
+	# a\b\c = a&~b&~c = ~(~a|b|c)
+	w == OP_INHIBIT && return ~foldl_until(~first(inputs), |,
+		Iterators.drop(inputs, 1); stop = one(T))
 	_throw_argerror("unknown boolean associative function: ", w)
 end
 """    canonicalize(gate); canonicalize!(gate)
@@ -160,8 +213,8 @@ Base.hash(g::Gate, h::UInt) =
 # then use comparison to find the correct matching gate:
 
 
-#««2 `GateNetwork` type
-"""    GateNetwork
+#««2 `Circuit` type
+"""    Circuit
 
 A representation of a predicate as a vector of gates,
 with each gate having a maximum of 6 inputs.
@@ -169,62 +222,62 @@ with each gate having a maximum of 6 inputs.
 `B` is always `1<<N`.
 `K` is always `(1<<N) / WORD_BITS`.
 """
-struct GateNetwork{N,B,K} <: AbstractVector{Gate{B,K,SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}}
+struct Circuit{N,B,K} <: AbstractVector{Gate{B,K,SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}}
 	arity::Int
 	assoc::BitVector
-	# Representations of the gates of the network
+	# Representations of the gates
 	lut::Vector{StaticBitVector{B,K}}
 	# End of the `inputs` slice allocated to this gate:
 	gate_offset::Vector{Int}
-	# Maps symbolic wires to inputs of the network, or outputs of the gates
+	# Maps symbolic wires to inputs of the circuit, or outputs of the gates
 	inputs::Vector{Int}
 	# Invariants:
 	#  * ngates == length(lut) == length(assoc) == length(gate_offset)
 	#  * if ngates > 0: last(gate_offset) == length(inputs)
 	#  * maximum(inputs) ≤ arity + length(lut)
 end
-arity(net::GateNetwork) = net.arity
-Base.size(net::GateNetwork) = (length(net.lut),)
-nwires(net::GateNetwork) = arity(net) + length(net)
+arity(net::Circuit) = net.arity
+Base.size(net::Circuit) = (length(net.lut),)
+nwires(net::Circuit) = arity(net) + length(net)
 
-@inline _assoc_network(::Type{GateNetwork{N,B,K}}, marker, arity) where{N,B,K} =
-	GateNetwork{N,B,K}(arity, trues(1),
+@inline _assoc_circuit(::Type{Circuit{N,B,K}}, marker, arity) where{N,B,K} =
+	Circuit{N,B,K}(arity, trues(1),
 		[StaticBitVector{B,K}(ntuple(_->marker, Val(K)))],
 		Int[arity], collect(1:arity))
 
-@inline _empty_network(::GateNetwork{N,B,K}, arity) where{N,B,K} =
-	GateNetwork{N,B,K}(arity, trues(0), StaticBitVector{B,K}[], Int[], Int[])
-@inline _wire_dict(::GateNetwork{N,B,K}) where{N,B,K} =
+@inline _empty_circuit(::Circuit{N,B,K}, arity) where{N,B,K} =
+	Circuit{N,B,K}(arity, trues(0), StaticBitVector{B,K}[], Int[], Int[])
+@inline _wire_dict(::Circuit{N,B,K}) where{N,B,K} =
 	Dict{Gate{B,K,Vector{Int}},Int}()
 
-# Constructors (single-gate network): explicit function or assoc cases
-GateNetwork{N}(etc...) where{N} =
-	GateNetwork{N,1<<N,cld(1<<N,WORD_BITS)}(etc...)
+# Constructors (single-gate circuit): explicit function or assoc cases
+Circuit{N}(etc...) where{N} =
+	Circuit{N,1<<N,cld(1<<N,WORD_BITS)}(etc...)
 
-function GateNetwork{N,B,K}(f::Function, arity) where {N,B,K}
+function Circuit{N,B,K}(f::Function, arity) where {N,B,K}
 	arity in 0:N || _throw_argerror("arity must be in 0:", N, ", got ", arity)
 	nrows = 1 << arity
 	lut = StaticBitVector{B}((i ≥ nrows ? false :
 		f((isodd(i >> b) for b in 0:(arity-1))...)) for i in 0:B-1)
-	return GateNetwork{N,B,K}(arity, falses(1), [lut], [arity], collect(1:arity))
+	return Circuit{N,B,K}(arity, falses(1), [lut], [arity], collect(1:arity))
 end
 
-GateNetwork{N,B,K}(::typeof(all), arity) where{N,B,K} =
-	_assoc_network(GateNetwork{N,B,K}, OP_AND, arity)
-GateNetwork{N,B,K}(::typeof(any), arity) where {N,B,K} =
-	_assoc_network(GateNetwork{N,B,K}, OP_OR, arity)
-GateNetwork{N,B,K}(::typeof(xor), arity) where {N,B,K} =
-	_assoc_network(GateNetwork{N,B,K}, OP_XOR, arity)
-GateNetwork{N,B,K}(::typeof(setdiff), arity) where {N,B,K} =
-	_assoc_network(GateNetwork{N,B,K}, OP_INHIBIT, arity)
+Circuit{N,B,K}(::typeof(all), arity) where{N,B,K} =
+	_assoc_circuit(Circuit{N,B,K}, OP_AND, arity)
+Circuit{N,B,K}(::typeof(any), arity) where {N,B,K} =
+	_assoc_circuit(Circuit{N,B,K}, OP_OR, arity)
+Circuit{N,B,K}(::typeof(xor), arity) where {N,B,K} =
+	_assoc_circuit(Circuit{N,B,K}, OP_XOR, arity)
+Circuit{N,B,K}(::typeof(setdiff), arity) where {N,B,K} =
+	_assoc_circuit(Circuit{N,B,K}, OP_INHIBIT, arity)
 
 
-Base.@propagate_inbounds function gate_range(net::GateNetwork, i::Int)
+Base.@propagate_inbounds function gate_range(net::Circuit, i::Int)
 	start = isone(i) ? one(eltype(net.gate_offset)) : net.gate_offset[i - 1] + 1
 	stop = net.gate_offset[i]
 	return start:stop
 end
-Base.@propagate_inbounds function Base.getindex(net::GateNetwork, i::Int)
+Base.@propagate_inbounds function Base.getindex(net::Circuit, i::Int)
 	@boundscheck checkbounds(net, i)
 	@inbounds begin
 		range = gate_range(net, i)
@@ -232,8 +285,16 @@ Base.@propagate_inbounds function Base.getindex(net::GateNetwork, i::Int)
 	end
 end
 
-function evaluate(net::GateNetwork, inputs;
-		wires::BitVector = BitVector(undef, nwires(net)))
+_alloc_wires(::Type{Bool}, n) = BitVector(undef, n)
+_alloc_wires(::Type{T}, n) where{T} = Vector{T}(undef, n)
+"""    evaluate([T = eltype(inputs),] circuit, inputs)
+
+Evaluates the boolean circuit.
+"""
+evaluate(c::Circuit, inputs; kw...)  =
+	evaluate(eltype(inputs), c, inputs; kw...)
+function evaluate(::Type{T}, net::Circuit, inputs;
+		wires = _alloc_wires(T, nwires(net))) where{T}
 	a = arity(net)
 	a ≠ length(inputs) && _throw_argerror("Bad arity")
 	# FIXME: unpack inputs into the wires there, check arity at the end
@@ -243,10 +304,30 @@ function evaluate(net::GateNetwork, inputs;
 	end
 	return last(wires)
 end
+#««2 Derivation
+"""    derivative(circuit, index, inputs; [wires])
+
+Evaluates the sensitivity of `circuit` at `inputs`
+when input `index` transitions from `false` to `true` (`Transitions.Rise`).
+
+Optional:
+ - `wires`: an allocated `Vector{Transition}` buffer.
+"""
+function derivative(net::Circuit, index, inputs;
+		wires::Vector{Transition} = _alloc_wires(Transition, nwires(net)))
+	a = arity(net)
+	a ≠ length(inputs) && _throw_argerror("Bad arity, expected ", a)
+	1 ≤ index ≤ a || _throw_argerror("Variable index out of bounds: ", index)
+	@inbounds for k in 1:a
+		wires[k] = (k == index) ? Transitions.Rise : Transition(Bool(inputs[k]))
+	end
+	return evaluate(Transition, net, view(wires, 1:a); wires)
+end
 #««1 Composition
-@inline assoc_extend!(inputs, op, net::GateNetwork, wire) =
+#««2 Associative gate flattening
+@inline assoc_extend!(inputs, op, net::Circuit, wire) =
 	assoc_extend_ok!(inputs, op, net, wire) || push!(inputs, wire)
-@inline function assoc_extend_ok!(inputs, op, net::GateNetwork, wire)
+@inline function assoc_extend_ok!(inputs, op, net::Circuit, wire)
 	j = wire - arity(net)
 	j ≤ 0 && return false
 	gate = net[j]
@@ -255,13 +336,12 @@ end
 	append!(inputs, gate.inputs)
 	return true
 end
-
 """    flatten(net, gate)
 
 Absorbs any children associative gates into `gate` if possible.
 In all cases, returns an equivalent gate, with true `Vector` inputs.
 """
-function flatten(net::GateNetwork, gate::Gate)
+function flatten(net::Circuit, gate::Gate)
 	!isassoc(gate) && return collect_inputs(gate)
 	a = arity(net)
 	inputs = sizehint!(Int[], length(gate.inputs))
@@ -280,10 +360,11 @@ function flatten(net::GateNetwork, gate::Gate)
 	end
 	return Gate(true, gate.lut, inputs)
 end
+#««2 Circuit composition
 """    push_gate!(net, gate, wire_id)
-Appends a single `gate` to the network, returning the wire id for its output.
+Appends a single `gate` to the circuit, returning the wire id for its output.
 `wire_id` is a `Dict` mapping the net's gates to their output."""
-function push_gate!(net::GateNetwork, gate::Gate, wire_id)
+function push_gate!(net::Circuit, gate::Gate, wire_id)
 	g = canonicalize!(flatten(net, gate)) # allocates!
 	existing = get(wire_id, g, 0)
 	!iszero(existing) && return existing
@@ -305,7 +386,7 @@ Rewires `src` into `dest`, translating the wires.
 Optional:
  - `wire_map`: an `Int[]` buffer translating wires from `src` to `dest`.
 """
-function rewire!(dest::GateNetwork, src::GateNetwork, input_wires, wire_id;
+function rewire!(dest::Circuit, src::Circuit, input_wires, wire_id;
 		wire_map = sizehint!(Int[], nwires(src)))
 	a = arity(src)
 	length(input_wires) ≠ a &&
@@ -327,7 +408,7 @@ Builds the composed predicate, where `children` is an iterator of
 predicates and `input_maps[i]` is the map from the inputs of
 `children[i]` into the global inputs of the returned predicate.
 """
-function compose(outer::GateNetwork, children, input_maps;
+function compose(outer::Circuit, children, input_maps;
 		new_arity = maximum(Iterators.flatten(input_maps); init = 0))
 
 	n = length(children)
@@ -336,13 +417,13 @@ function compose(outer::GateNetwork, children, input_maps;
 	n ≠ length(input_maps) && _throw_argerror("Expected ", n, ", got ",
 		length(input_maps))
 
-	dest = _empty_network(outer, new_arity)
+	dest = _empty_circuit(outer, new_arity)
 	wire_id = _wire_dict(dest)
 	# local to global wire renaming map. We reuse the allocated buffer
 	# across calls:
 	wire_map = Int[]
 
-	# rewire onto dest, first all the children, then the outer network:
+	# rewire onto dest, first all the children, then the outer circuit:
 	children_output = [rewire!(dest, child, m, wire_id; wire_map)
 		for (child, m) in zip(children, input_maps)]
 	rewire!(dest, outer, children_output, wire_id; wire_map)
