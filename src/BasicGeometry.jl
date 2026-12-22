@@ -34,6 +34,53 @@ end
 @inline canonicalize(x::Real) = iszero(x) ? zero(x) : x
 @inline canonicalize(v::StaticVector) = canonicalize.(v)
 
+#««2 `ArrayVec`: stack-allocated vector with bounded capacity
+# FIXME: use this to encode triangle-triangle intersection!
+"""    ArrayVec{N,T}
+
+A mutable, fixed-capacity vector holding up to `N` elements of type `T`."""
+mutable struct ArrayVec{N,T} <: AbstractVector{T}
+	len::Int
+	data::MVector{N,T}
+end
+Base.size(v::ArrayVec) = (v.len,)
+Base.IndexStyle(::Type{<:ArrayVec}) = IndexLinear()
+capacity(::Type{<:ArrayVec{N}}) where{N} = N
+capacity(::ArrayVec{N}) where{N} = N
+
+ArrayVec{N,T}() where{N,T} = ArrayVec{N,T}(0, MVector{N,T}(undef))
+@inline ArrayVec{N,T}(itr) where{N,T} = append!(ArrayVec{N,T}(), itr)
+
+# FIXME: use proper `HasEltype` dispatch?
+ArrayVec{N}(itr) where{N} =
+	ArrayVec{N,eltype(itr)}(itr)
+Base.@propagate_inbounds Base.getindex(v::ArrayVec, i::Int) =
+	(@boundscheck checkbounds(v, i); v.data[i])
+Base.@propagate_inbounds Base.setindex!(v::ArrayVec, x, i::Int) =
+	(@boundscheck checkbounds(v, i); v.data[i] = x)
+@inline function Base.push!(v::ArrayVec, x)
+	v.len ≥ capacity(v) &&
+		_throw_argerror("Capacity (", capacity(v), ") exceeded")
+	v.len+= 1
+	@inbounds v.data[v.len] = x
+	return v
+end
+@inline function Base.resize!(v::ArrayVec, n::Integer)
+	n ∉ 0:capacity(v)  &&
+		_throw_argerror("ArrayVec{", capacity(v), "}: cannot resize to ", n)
+	v.len = n
+	return v
+end
+Base.empty!(v::ArrayVec) = (v.len = 0; v)
+Base.pop!(v::ArrayVec) =
+	(@boundscheck checkbounds(v, 1); v.len-= 1; return v.data[v.len+1])
+
+# handle `copy`, etc.
+@inline Base.similar(::ArrayVec{N}, ::Type{S}, dims::Dims{1}) where{N,S} =
+	resize!(ArrayVec{N,S}(), dims[1])
+@inline Base.copy(v::ArrayVec{N,T}) where{N,T} =
+	ArrayVec{N,T}(v.len, copy(v.data))
+
 #««2 `FiniteVector`: wrapper with guaranteed `isfinite` and length
 struct NonFiniteVector{V} <: Exception
 	vec::V

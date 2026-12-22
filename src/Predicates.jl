@@ -1,4 +1,7 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+# FIXME: an older version of this file, with a different API,
+# was in commit 4b2aac8.
+# This version is better! align other files as needed.
 """    Predicates
 
 Generic Boolean functions on several inputs;
@@ -6,6 +9,7 @@ used for simplifying boolean CSG operations."""
 module Predicates
 using StaticArrays
 using ..BasicGeometry: _throw_argerror, _throw_dimmismatch
+public Circuit, Transitions, compose, evaluate
 
 #««1 `StaticBitVector`
 const WORD_BITS = 8 * sizeof(UInt)
@@ -430,6 +434,116 @@ function compose(outer::Circuit, children, input_maps;
 
 	return dest
 end
+#««1 Circuit simplification
+#««2 Gate fusing
+"""    thue_morse(T)
+
+Encodes the truth table for XOR in an element of type T."""
+function thue_morse(::Type{T} = UInt) where {T<:Unsigned}
+	x = zero(T)
+	s = one(T)
+		nbits = 8 * sizeof(T)
+	while s < nbits
+		x |= (~x) << s
+		s <<= 1
+	end
+	return x
+end
+
+const LUT_XOR = thue_morse(UInt)
+"builds the binary words in the LUT table for `op` with arity `a`."
+@inline function op_word(op, a)
+	# OR has the truth table 11⋯110
+	op == OP_OR && return (k -> isone(k) ? ~UInt(1) : ~UInt(0))
+	# XOR has the Prouet-Thue-Morse sequence
+	op == OP_XOR && return (k -> isodd(count_ones(k-1)) ? ~LUT_XOR : LUT_XOR)
+	# INHIBIT has the sequence 0⋯010
+	op == OP_INHIBIT && return (k -> isone(k) ? UInt(2) : UInt(0))
+	# AND has 1, followed by 0^(a-1):
+	if op == OP_AND
+		target = (1 << a) - 1
+		word_idx = 1 + (target >> WORD_SHIFT)
+		bit_idx = target & WORD_MASK
+		return (k -> k == word_idx ? (UInt(1) << bit_idx) : UInt(0))
+	end
+	_throw_argerror("unknown associative op: ", op)
+end
+
+@generated function _assoc_luts(::Type{StaticBitVector{B,K}}) where {B,K}
+	N = trailing_zeros(B)
+	lut_or  = StaticBitVector{B,K}(ntuple(op_word(OP_OR, 0), Val(K)))
+	lut_xor = StaticBitVector{B,K}(ntuple(op_word(OP_XOR, 0), Val(K)))
+	lut_inh = StaticBitVector{B,K}(ntuple(op_word(OP_INHIBIT, 1), Val(K)))
+	luts_and = ntuple(a->StaticBitVector{B,K}(ntuple(op_word(OP_AND, a), Val(K))),
+		Val(N + 1))
+	return :((lut_or = $lut_or, lut_xor = $lut_xor, lut_inh = $lut_inh,
+		luts_and = $luts_and))
+end
+
+
+@inline function gate_lut(gate::Gate{B,K}) where{B,K}
+	!isassoc(gate) && return gate.lut
+	a = arity(gate)
+	(1 << a) > B && _throw_argerror("associative gate arity ", a,
+		"exceeds LUT capacity")
+	tables = _assoc_luts(StaticBitVector{B,K})
+	op = assoc_op(gate)
+	w == OP_OR && return tables.lut_or
+	w == OP_XOR && return tables.lut_xor
+	w == OP_INHIBIT && return tables.lut_inh
+	w == OP_AND && return @inbounds tables.lut_and[1+a]
+	_throw_argerror("unknown associative op: ", op)
+end
+
+"""    absorb(parent_gate, index, child_gate)
+
+Substitutes `child_gate` at the given input `position` of `parent_gate`,
+returning the composed gate."""
+function absorb(parent::Gate{B,K}, position, child)
+	N = trailing_zeros(B)
+	position ∉ parent.inputs &&
+		_throw_argerror("unknown parent input: ", position)
+
+	new_inputs, new_inputs_len = MVector{N,Int}(undef), 0
+	for w in parent.inputs
+	append!(new_inputs, (w for w in parents.inputs if w ≠ position), child.inputs)
+	uniquesort!(new_inputs)
+	a = length(new_inputs)
+	a > N && _throw_argerror("tried to fuse a gate with arity ", a)
+	# XXX here!
+
+end
+#««2 Fanout
+"""    fanout_vector(net)
+
+Computes the fanout of each wire in the circuit, as a Vector{Int},
+indexed by the wire ids."""
+function fanout_vector(net::Circuit)
+	f = zeros(Int, nwires(net))
+	for w in net.inputs
+		f[w]+= 1
+	end
+	# protect the output wire from elimination
+	!isempty(net) && (f[nwires(net)]+= 1)
+	return f
+end
+"""    fuse_gates(circuit)
+
+Returns a copy, with gates fused where possible.
+XXX algorithm
+"""
+function fuse_gates(net::Circuit)
+	n = length(net)
+	n ≤ 1 && return deepcopy(net)
+	a = arity(net)
+	fanout = zeros(Int, nwires(net))
+	for w in net.inputs
+		f[w]+= 1
+	end
+	fanout[a + ngates]+= 1
+	
+end
+
 #»»1
 
 end # module Predicates

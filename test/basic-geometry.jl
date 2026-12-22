@@ -87,3 +87,40 @@ end
 	@test G.project2d(3, v) === G.FiniteVector{2, Float64}((10.0, 20.0))
 	@test G.project2d(-3, v) === G.FiniteVector{2, Float64}((20.0, 10.0))
 end
+@testset "ArrayVec" begin
+	using .BasicGeometry: ArrayVec, capacity
+    v = @inferred ArrayVec{6,Int}()
+    @test isempty(v)
+    @test length(v) == 0
+    @test capacity(v) == 6
+
+    # push!, indexing, setindex!, pop!
+    push!(v, 4)
+    push!(v, 2)
+    push!(v, 4)
+    push!(v, 1)
+    @test v == [4, 2, 4, 1]
+    v[1] = 5
+    @test pop!(v) == 1
+    @test v == [5, 2, 4]
+
+    # In-place sort! and unique! (exercising resize! and copy)
+    vc = @inferred copy(v)
+    @test vc isa ArrayVec{6,Int}
+    push!(vc, 2)
+    sort!(vc)
+    unique!(vc)
+    @test vc == [2, 4, 5]
+    @test v == [5, 2, 4] # original untouched
+
+    # Iterator constructor & type inference
+    v2 = @inferred ArrayVec{6}((10, 20, 30))
+    @test v2 isa ArrayVec{6,Int}
+    @test v2 == [10, 20, 30]
+
+    # Bounds & capacity errors
+    @test_throws BoundsError v2[4]
+    @test_throws BoundsError pop!(empty!(v2))
+    @test_throws ArgumentError ArrayVec{3}(1:4)
+    @test_throws ArgumentError resize!(v2, 7)
+end
