@@ -8,9 +8,12 @@ Generic Boolean functions on several inputs;
 used for simplifying boolean CSG operations."""
 module Predicates
 using StaticArrays
-using ..BasicGeometry: _throw_argerror, _throw_dimmismatch
+using ..BasicGeometry: _throw_argerror, _throw_dimmismatch, ArrayVec,
+	uniquesort!
 public Circuit, Transitions, compose, evaluate
 
+# a trivial helper, mainly for readability
+hasbit(word, position) = isodd(word >> (position - 1))
 #««1 `StaticBitVector`
 const WORD_BITS = 8 * sizeof(UInt)
 const WORD_MASK = WORD_BITS - 1
@@ -102,8 +105,8 @@ inputs."""
 	row0 = row1 = 0
 	for (j, b) in enumerate(bits)
 		u = UInt8(b)
-		row0|= Int(isodd(u)) << (j-1)
-		row1|= Int(isodd(u>>1)) << (j-1)
+		row0|= Int(hasbit(u, 1)) << (j-1)
+		row1|= Int(hasbit(u, 2)) << (j-1)
 	end
 	bit0 = UInt8(t[1 + row0])
 	bit1 = (row0 == row1) ? bit0 : UInt8(t[1 + row1])
@@ -142,10 +145,14 @@ end
 #  - predicate composition with deduplication
 #  TODO: we need TruthTable to handle predicates with *up to N* values.
 #««2 `Gate` type
-const OP_AND     = UInt(0x8) # 0b1000: x₁ ∧ x₂
-const OP_OR      = UInt(0xe) # 0b1110: x₁ ∨ x₂
-const OP_XOR     = UInt(0x6) # 0b0110: x₁ ⊻ x₂
-const OP_INHIBIT = UInt(0x2) # 0b0010: x₁ ∧ ¬x₂
+module Ops
+@enum Op::UInt8 begin
+	And = 0x8 # 0b1000: x₁ ∧ x₂
+	Or  = 0xe # 0b1110: x₁ ∨ x₂
+	Xor = 0x6 # 0b0110: x₁ ⊕ x₂
+	Inhibit = 0x2 # 0b0010: x₁ ∧ ¬x₂
+end
+end # module Ops
 
 """    Gate{B,K,V}
 
@@ -159,7 +166,7 @@ end
 isassoc(gate::Gate) = gate.assoc
 arity(gate::Gate) = length(gate.inputs)
 "identity of the associative operator, if any."
-assoc_op(gate) = gate.lut.words[1]
+assoc_op(gate) = Ops.Op(gate.lut.words[1])
 
 @inline evaluate(gate::Gate, wires::AbstractVector{T}) where{T} =
 	evaluate(T, gate, wires)
@@ -168,11 +175,11 @@ function evaluate(::Type{T}, gate::Gate, wires) where{T}
 	!isassoc(gate) && return bit_eval(T, gate.lut, inputs)
 
 	w = assoc_op(gate)
-	w == OP_AND && return foldl_until(one(T), &, inputs; stop = zero(T))
-	w == OP_OR  && return foldl_until(zero(T), |, inputs; stop = one(T))
-	w == OP_XOR && return foldl_until(zero(T), ⊻, inputs; stop = nothing)
+	w == Ops.And && return foldl_until(one(T), &, inputs; stop = zero(T))
+	w == Ops.Or  && return foldl_until(zero(T), |, inputs; stop = one(T))
+	w == Ops.Xor && return foldl_until(zero(T), ⊻, inputs; stop = nothing)
 	# a\b\c = a&~b&~c = ~(~a|b|c)
-	w == OP_INHIBIT && return ~foldl_until(~first(inputs), |,
+	w == Ops.Inhibit && return ~foldl_until(~first(inputs), |,
 		Iterators.drop(inputs, 1); stop = one(T))
 	_throw_argerror("unknown boolean associative function: ", w)
 end
@@ -182,7 +189,7 @@ If the gate is associative, reorder its inputs in ascending order.
 This simplifies identification of identical gates when composing."""
 function canonicalize!(gate::Gate)
 	if isassoc(gate)
-		if assoc_op(gate) == OP_INHIBIT
+		if assoc_op(gate) == Ops.Inhibit
 			sort!(@view gate.inputs[2:end])
 		else
 			sort!(gate.inputs)
@@ -246,7 +253,7 @@ nwires(net::Circuit) = arity(net) + length(net)
 
 @inline _assoc_circuit(::Type{Circuit{N,B,K}}, marker, arity) where{N,B,K} =
 	Circuit{N,B,K}(arity, trues(1),
-		[StaticBitVector{B,K}(ntuple(_->marker, Val(K)))],
+		[StaticBitVector{B,K}(ntuple(_->UInt(marker), Val(K)))],
 		Int[arity], collect(1:arity))
 
 @inline _empty_circuit(::Circuit{N,B,K}, arity) where{N,B,K} =
@@ -261,19 +268,19 @@ Circuit{N}(etc...) where{N} =
 function Circuit{N,B,K}(f::Function, arity) where {N,B,K}
 	arity in 0:N || _throw_argerror("arity must be in 0:", N, ", got ", arity)
 	nrows = 1 << arity
-	lut = StaticBitVector{B}((i ≥ nrows ? false :
-		f((isodd(i >> b) for b in 0:(arity-1))...)) for i in 0:B-1)
+	lut = StaticBitVector{B}((i < nrows &&
+		f((hasbit(i, b) for b in 1:arity)...) for i in 0:B-1))
 	return Circuit{N,B,K}(arity, falses(1), [lut], [arity], collect(1:arity))
 end
 
 Circuit{N,B,K}(::typeof(all), arity) where{N,B,K} =
-	_assoc_circuit(Circuit{N,B,K}, OP_AND, arity)
+	_assoc_circuit(Circuit{N,B,K}, Ops.And, arity)
 Circuit{N,B,K}(::typeof(any), arity) where {N,B,K} =
-	_assoc_circuit(Circuit{N,B,K}, OP_OR, arity)
+	_assoc_circuit(Circuit{N,B,K}, Ops.Or, arity)
 Circuit{N,B,K}(::typeof(xor), arity) where {N,B,K} =
-	_assoc_circuit(Circuit{N,B,K}, OP_XOR, arity)
+	_assoc_circuit(Circuit{N,B,K}, Ops.Xor, arity)
 Circuit{N,B,K}(::typeof(setdiff), arity) where {N,B,K} =
-	_assoc_circuit(Circuit{N,B,K}, OP_INHIBIT, arity)
+	_assoc_circuit(Circuit{N,B,K}, Ops.Inhibit, arity)
 
 
 Base.@propagate_inbounds function gate_range(net::Circuit, i::Int)
@@ -350,12 +357,12 @@ function flatten(net::Circuit, gate::Gate)
 	a = arity(net)
 	inputs = sizehint!(Int[], length(gate.inputs))
 	
-	if assoc_op(gate) == OP_INHIBIT
+	if assoc_op(gate) == Ops.Inhibit
 		# Flattening first input: (x \ y) \ z = x \ y \ z
-		assoc_extend!(inputs, OP_INHIBIT, net, first(gate.inputs))
+		assoc_extend!(inputs, Ops.Inhibit, net, first(gate.inputs))
 		# Flattening tail: x \ (y  ∨ z) = x \ y \ z
 		for wire in Iterators.drop(gate.inputs, 1)
-			assoc_extend!(inputs, OP_OR, net, wire)
+			assoc_extend!(inputs, Ops.Or, net, wire)
 		end
 	else
 		for wire in gate.inputs
@@ -442,9 +449,10 @@ Encodes the truth table for XOR in an element of type T."""
 function thue_morse(::Type{T} = UInt) where {T<:Unsigned}
 	x = zero(T)
 	s = one(T)
-		nbits = 8 * sizeof(T)
+	nbits = 8 * sizeof(T)
 	while s < nbits
-		x |= (~x) << s
+		mask = ~zero(T) >> (nbits - s)
+		x |= (~x & mask) << s
 		s <<= 1
 	end
 	return x
@@ -454,13 +462,13 @@ const LUT_XOR = thue_morse(UInt)
 "builds the binary words in the LUT table for `op` with arity `a`."
 @inline function op_word(op, a)
 	# OR has the truth table 11⋯110
-	op == OP_OR && return (k -> isone(k) ? ~UInt(1) : ~UInt(0))
+	op == Ops.Or && return (k -> isone(k) ? ~UInt(1) : ~UInt(0))
 	# XOR has the Prouet-Thue-Morse sequence
-	op == OP_XOR && return (k -> isodd(count_ones(k-1)) ? ~LUT_XOR : LUT_XOR)
+	op == Ops.Xor && return (k -> isodd(count_ones(k-1)) ? ~LUT_XOR : LUT_XOR)
 	# INHIBIT has the sequence 0⋯010
-	op == OP_INHIBIT && return (k -> isone(k) ? UInt(2) : UInt(0))
+	op == Ops.Inhibit && return (k -> isone(k) ? UInt(2) : UInt(0))
 	# AND has 1, followed by 0^(a-1):
-	if op == OP_AND
+	if op == Ops.And
 		target = (1 << a) - 1
 		word_idx = 1 + (target >> WORD_SHIFT)
 		bit_idx = target & WORD_MASK
@@ -469,16 +477,25 @@ const LUT_XOR = thue_morse(UInt)
 	_throw_argerror("unknown associative op: ", op)
 end
 
-@generated function _assoc_luts(::Type{StaticBitVector{B,K}}) where {B,K}
+@inline function _assoc_luts(::Type{StaticBitVector{B,K}}) where{B,K}
 	N = trailing_zeros(B)
-	lut_or  = StaticBitVector{B,K}(ntuple(op_word(OP_OR, 0), Val(K)))
-	lut_xor = StaticBitVector{B,K}(ntuple(op_word(OP_XOR, 0), Val(K)))
-	lut_inh = StaticBitVector{B,K}(ntuple(op_word(OP_INHIBIT, 1), Val(K)))
-	luts_and = ntuple(a->StaticBitVector{B,K}(ntuple(op_word(OP_AND, a), Val(K))),
-		Val(N + 1))
-	return :((lut_or = $lut_or, lut_xor = $lut_xor, lut_inh = $lut_inh,
-		luts_and = $luts_and))
+	lut_or  = StaticBitVector{B,K}(ntuple(op_word(Ops.Or, 0), Val(K)))
+	lut_xor = StaticBitVector{B,K}(ntuple(op_word(Ops.Xor, 0), Val(K)))
+	lut_inh = StaticBitVector{B,K}(ntuple(op_word(Ops.Inhibit, 1), Val(K)))
+	luts_and = ntuple(a->StaticBitVector{B,K}(ntuple(op_word(Ops.And, a-1),
+		Val(K))), Val(N + 1))
+	return (; lut_or, lut_xor, lut_inh, luts_and)
 end
+#  @generated function _assoc_luts(::Type{StaticBitVector{B,K}}) where {B,K}
+#  	N = trailing_zeros(B)
+#  	lut_or  = StaticBitVector{B,K}(ntuple(op_word(Ops.Or, 0), Val(K)))
+#  	lut_xor = StaticBitVector{B,K}(ntuple(op_word(Ops.Xor, 0), Val(K)))
+#  	lut_inh = StaticBitVector{B,K}(ntuple(op_word(Ops.Inhibit, 1), Val(K)))
+#  	luts_and = ntuple(a->StaticBitVector{B,K}(ntuple(op_word(Ops.And, a-1),
+#  		Val(K))), Val(N + 1))
+#  	return :((lut_or = $lut_or, lut_xor = $lut_xor, lut_inh = $lut_inh,
+#  		luts_and = $luts_and))
+#  end
 
 
 @inline function gate_lut(gate::Gate{B,K}) where{B,K}
@@ -488,30 +505,104 @@ end
 		"exceeds LUT capacity")
 	tables = _assoc_luts(StaticBitVector{B,K})
 	op = assoc_op(gate)
-	w == OP_OR && return tables.lut_or
-	w == OP_XOR && return tables.lut_xor
-	w == OP_INHIBIT && return tables.lut_inh
-	w == OP_AND && return @inbounds tables.lut_and[1+a]
+	op == Ops.Or && return tables.lut_or
+	op == Ops.Xor && return tables.lut_xor
+	op == Ops.Inhibit && return tables.lut_inh
+	op == Ops.And && return @inbounds tables.luts_and[1+a]
 	_throw_argerror("unknown associative op: ", op)
+end
+
+
+# The basis of the **input** columns of any truth table,
+# i.e. the pattern made by the variables xᵢ:
+# (e.g. x1 = 0b01010101... = 0xaaaa...; x2 = 0b00110011.. = 0xcccc..)
+const BASIS_64 = (
+	0xaaaaaaaaaaaaaaaa, # -2/3 in 2-adic
+	0xcccccccccccccccc, # -4/5 in 2-adic
+	0xf0f0f0f0f0f0f0f0, # -16/17, etc...
+	0xff00ff00ff00ff00,
+	0xffff0000ffff0000,
+	0xffffffff00000000,
+)
+# k-th word of the i-th **input** column
+@inline function var_word(i, k)
+	i ≤ WORD_SHIFT && return @inbounds UInt(BASIS_64[i])
+	return hasbit(k-1, i - WORD_SHIFT) ? ~zero(UInt) : zero(UInt)
+end
+
+# bit-parallel LUT fusing:
+@inline function eval_lut_word(lut::StaticBitVector{B,K}, x) where{B,K}
+	n = length(x)
+	acc = zero(UInt)
+	for row in 0:(1<<n)-1
+		@inbounds iszero(lut[1+row]) && continue
+		term = ~zero(UInt)
+		@inbounds for j in 1:n
+			term&= hasbit(row, j) ? x[j] : ~x[j]
+		end
+		acc|= term
+	end
+	return acc
 end
 
 """    absorb(parent_gate, index, child_gate)
 
 Substitutes `child_gate` at the given input `position` of `parent_gate`,
 returning the composed gate."""
-function absorb(parent::Gate{B,K}, position, child)
+function absorb(parent::Gate{B,K}, position, child) where{B,K}
 	N = trailing_zeros(B)
+	arity(parent) ≤ N || _throw_argerror("parent arity too large: ", N)
+	arity(child) ≤ N || _throw_argerror("child arity too large: ", N)
 	position ∉ parent.inputs &&
 		_throw_argerror("unknown parent input: ", position)
 
-	new_inputs, new_inputs_len = MVector{N,Int}(undef), 0
+	# collect and deduplicate the inputs of the fused gate:
+	new_inputs = ArrayVec{N,Int}()
 	for w in parent.inputs
-	append!(new_inputs, (w for w in parents.inputs if w ≠ position), child.inputs)
+		w == position && continue
+		w ∈ new_inputs && continue
+		push!(new_inputs, w)
+	end
+	for w in child.inputs
+		w ∈ new_inputs && continue
+		push!(new_inputs, w)
+	end
+	# removed code: this deduplicated *after* inserting, which could cause
+	# overflow:
+#  	new_inputs = append!(ArrayVec{N,Int}(),
+#  		(w for w in parent.inputs if w ≠ position), child.inputs)
 	uniquesort!(new_inputs)
-	a = length(new_inputs)
-	a > N && _throw_argerror("tried to fuse a gate with arity ", a)
-	# XXX here!
+#  	a = length(new_inputs)
+#  	a > N && _throw_argerror("tried to fuse a gate with arity ", a)
 
+	# map parent, child positions into `new_inputs`;
+	# 0 represents the substituted (killed) wire:
+	parent_positions = append!(ArrayVec{N,Int}(),
+		w == position ? 0 : findfirst(==(w), new_inputs) for w in parent.inputs)
+	child_positions = append!(ArrayVec{N,Int}(),
+		findfirst(==(w), new_inputs) for w in child.inputs)
+	
+	# synthetize merged LUT
+	parent_lut, child_lut = gate_lut(parent), gate_lut(child)
+	active_words = cld(1 << length(new_inputs), WORD_BITS)
+	# zero the unused high bits, to help with canonical gate hashing:
+	n = length(new_inputs)
+	word_mask = n ≥ WORD_SHIFT ? ~zero(UInt) : ((UInt(1) << (1<<n)) - 1)
+
+	merged_words = ntuple(Val(K)) do k
+		k > active_words && return zero(UInt)
+		# build the k-th child input word:
+		child_inputs = append!(ArrayVec{N,UInt}(),
+			var_word(pos, k) for pos in child_positions)
+		child_word = eval_lut_word(child_lut, child_inputs)
+		# build the k-th parent input word, replacing 0 by child_word:
+		parent_inputs = append!(ArrayVec{N,UInt}(),
+			iszero(pos) ? child_word : var_word(pos, k)
+			for pos in parent_positions)
+		return eval_lut_word(parent_lut, parent_inputs) & word_mask
+	end
+	merged_lut = StaticBitVector{B,K}(merged_words)
+	return Gate(false, merged_lut, collect(new_inputs))
 end
 #««2 Fanout
 """    fanout_vector(net)
@@ -538,9 +629,9 @@ function fuse_gates(net::Circuit)
 	a = arity(net)
 	fanout = zeros(Int, nwires(net))
 	for w in net.inputs
-		f[w]+= 1
+		fanout[w]+= 1
 	end
-	fanout[a + ngates]+= 1
+	fanout[a + n]+= 1
 	
 end
 
