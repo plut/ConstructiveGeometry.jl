@@ -1,4 +1,5 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
 # FIXME: an older version of this file, with a different API,
 # was in commit 4b2aac8.
 # This version is better! align other files as needed.
@@ -8,8 +9,12 @@ Generic Boolean functions on several inputs;
 used for simplifying boolean CSG operations."""
 module Predicates
 using StaticArrays
+
 using ..BasicGeometry: _throw_argerror, _throw_dimmismatch, ArrayVec,
 	uniquesort!
+using ..NamedIndices: @NamedIndex
+@NamedIndex Wire w
+@NamedIndex GateId g
 public Circuit, Transitions, compose, evaluate
 
 # a trivial helper, mainly for readability
@@ -153,12 +158,11 @@ module Ops
 	Inhibit = 0x2 # 0b0010: x₁ ∧ ¬x₂
 end
 end # module Ops
-
 """    Gate{B,K,V}
 
 A single gate, encoded either in a `StaticBitVector{B,K}`,
 or as an associative function."""
-struct Gate{B,K,V<:AbstractVector{Int}}
+struct Gate{B,K,V<:AbstractVector{Wire{Int}}}
 	assoc::Bool
 	lut::StaticBitVector{B,K}
 	inputs::V # length(inputs) is the arity
@@ -442,7 +446,7 @@ function compose(outer::Circuit, children, input_maps;
 	return dest
 end
 #««1 Circuit simplification
-#««2 Gate fusing
+#««2 Single gate fusing
 """    thue_morse(T)
 
 Encodes the truth table for XOR in an element of type T."""
@@ -476,7 +480,6 @@ const LUT_XOR = thue_morse(UInt)
 	end
 	_throw_argerror("unknown associative op: ", op)
 end
-
 @inline function _assoc_luts(::Type{StaticBitVector{B,K}}) where{B,K}
 	N = trailing_zeros(B)
 	lut_or  = StaticBitVector{B,K}(ntuple(op_word(Ops.Or, 0), Val(K)))
@@ -486,17 +489,6 @@ end
 		Val(K))), Val(N + 1))
 	return (; lut_or, lut_xor, lut_inh, luts_and)
 end
-#  @generated function _assoc_luts(::Type{StaticBitVector{B,K}}) where {B,K}
-#  	N = trailing_zeros(B)
-#  	lut_or  = StaticBitVector{B,K}(ntuple(op_word(Ops.Or, 0), Val(K)))
-#  	lut_xor = StaticBitVector{B,K}(ntuple(op_word(Ops.Xor, 0), Val(K)))
-#  	lut_inh = StaticBitVector{B,K}(ntuple(op_word(Ops.Inhibit, 1), Val(K)))
-#  	luts_and = ntuple(a->StaticBitVector{B,K}(ntuple(op_word(Ops.And, a-1),
-#  		Val(K))), Val(N + 1))
-#  	return :((lut_or = $lut_or, lut_xor = $lut_xor, lut_inh = $lut_inh,
-#  		luts_and = $luts_and))
-#  end
-
 
 @inline function gate_lut(gate::Gate{B,K}) where{B,K}
 	!isassoc(gate) && return gate.lut
@@ -511,7 +503,6 @@ end
 	op == Ops.And && return @inbounds tables.luts_and[1+a]
 	_throw_argerror("unknown associative op: ", op)
 end
-
 
 # The basis of the **input** columns of any truth table,
 # i.e. the pattern made by the variables xᵢ:
@@ -529,7 +520,6 @@ const BASIS_64 = (
 	i ≤ WORD_SHIFT && return @inbounds UInt(BASIS_64[i])
 	return hasbit(k-1, i - WORD_SHIFT) ? ~zero(UInt) : zero(UInt)
 end
-
 # bit-parallel LUT fusing:
 @inline function eval_lut_word(lut::StaticBitVector{B,K}, x) where{B,K}
 	n = length(x)
@@ -545,11 +535,32 @@ end
 	return acc
 end
 
-"""    absorb(parent_gate, index, child_gate)
+"""    merge_inputs(parent_gate, position => child_gate)
+
+If the two gates can be fused, returns `(true, merged_gate.inputs)`.
+Otherwise, returns `(false, _)`."""
+function merge_inputs(parent::Gate{B,K}, (position, child))
+	N = trailing_zeros(B)
+	buf = ArrayVec{N,Int}()
+	for w in parent.inputs
+		w == position && continue
+		w ∈ buf && continue
+		length(buf) ≥ N && return (false, buf)
+		push!(buf, w)
+	end
+	for w in child.inputs
+		w ∈ buf && continue
+		length(buf) ≥ N && return (false, buf)
+		push!(buf, w)
+	end
+	sort!(buf)
+	return (true, buf)
+end
+"""    absorb(parent_gate, position => child_gate)
 
 Substitutes `child_gate` at the given input `position` of `parent_gate`,
 returning the composed gate."""
-function absorb(parent::Gate{B,K}, position, child) where{B,K}
+function absorb(parent::Gate{B,K}, (position, child)) where{B,K}
 	N = trailing_zeros(B)
 	arity(parent) ≤ N || _throw_argerror("parent arity too large: ", N)
 	arity(child) ≤ N || _throw_argerror("child arity too large: ", N)
@@ -557,23 +568,8 @@ function absorb(parent::Gate{B,K}, position, child) where{B,K}
 		_throw_argerror("unknown parent input: ", position)
 
 	# collect and deduplicate the inputs of the fused gate:
-	new_inputs = ArrayVec{N,Int}()
-	for w in parent.inputs
-		w == position && continue
-		w ∈ new_inputs && continue
-		push!(new_inputs, w)
-	end
-	for w in child.inputs
-		w ∈ new_inputs && continue
-		push!(new_inputs, w)
-	end
-	# removed code: this deduplicated *after* inserting, which could cause
-	# overflow:
-#  	new_inputs = append!(ArrayVec{N,Int}(),
-#  		(w for w in parent.inputs if w ≠ position), child.inputs)
-	uniquesort!(new_inputs)
-#  	a = length(new_inputs)
-#  	a > N && _throw_argerror("tried to fuse a gate with arity ", a)
+	check, new_inputs = merge_inputs(parent, position => child)
+	check || _throw_argerror("cannot merge gates")
 
 	# map parent, child positions into `new_inputs`;
 	# 0 represents the substituted (killed) wire:
@@ -604,7 +600,7 @@ function absorb(parent::Gate{B,K}, position, child) where{B,K}
 	merged_lut = StaticBitVector{B,K}(merged_words)
 	return Gate(false, merged_lut, collect(new_inputs))
 end
-#««2 Fanout
+#««2 Circuit fusing
 """    fanout_vector(net)
 
 Computes the fanout of each wire in the circuit, as a Vector{Int},
@@ -618,6 +614,72 @@ function fanout_vector(net::Circuit)
 	!isempty(net) && (f[nwires(net)]+= 1)
 	return f
 end
+"""    regroup_assoc_inputs(circuit, gate, collapsible, fanout, wire_id)
+
+This helper is run before pushing the assoc `gate` onto the circuit.
+It tries to regoup many small inputs into fewer larger inputs.
+"""
+@inline function pack_assoc_inputs(net::Circuit{N,B,K}, gate, collapsible,
+		fanout::Vector{Int}, wire_id) where{N,B,K}
+	a = arity(net)
+	op = assoc_op(gate)
+	bucket_op = (op == Ops.Inhibit) ? Ops.Or : op
+	op_lut = StaticBitVector{B,K}(ntuple(_->UInt(bucket_op), Val(K)))
+	
+	wires = (op==Ops.Inhibit) ? @view(gate.inputs[2:end]) : @view(gate.inputs[:])
+	new_inputs = Int[]
+	op == Ops.Inhibit && push!(new_inputs, first(g.inputs))
+	used = falses(length(wires))
+	
+	for i in eachindex(wires)
+		used[i] && continue
+		used[i] = true
+		w1 = wires[i]
+		# if this wire is a primary input, or is too wide,
+		# it cannot be collapsed; we swallow it intact.
+		if w1 ≤ a || !collapsible[w1 - a]
+			push!(new_inputs, w1)
+			continue
+		end
+		new_gate = collect_inputs(net[w1 - a])
+		new_out = w1 - a
+		merged_gates = false
+		for j in (i+1):length(wires)
+			used[j] && continue
+			wj = wires[j]
+			(wj ≤ a || !collapsible[wj - a]) && continue
+			child_j = net[w1 - a]
+			# try to build a new associative gate with w1, wj
+			candidate = Gate(true, op_lut, SA[new_out, wj])
+			ok1, _ = merge_inputs(candidate, new_out => new_gate)
+			ok1 || continue
+			step1 = absorb(candidate, new_out => new_gate)
+
+			ok2, _ = merge_inputs(candidate, wj => child_j)
+			ok2 || continue
+			# the new gate is built, append it to the circuit
+			# FIXME: we should include the `merge_inputs` in `absorb`.
+			# Also, somehow align those names.
+			# And make a multi-argument version.
+			new_gate = absorb(step1, wj => child_j)
+
+			new_out = push_gate!(net, new_gate, wire_id)
+			push!(collapsible, true)
+			push!(fanout, 1)
+
+			# and mark the operation as done:
+			used[j] = true
+			fanout[wj]-= 1
+			merged_gates = true
+	end
+	if !merged_gates
+		push!(new_inputs, w1)
+	else
+		fanout[w1]-= 1
+		push!(new_inputs, new_out)
+	end
+	return Gate(true, gate.lut, new_inputs)
+end
 """    fuse_gates(circuit)
 
 Returns a copy, with gates fused where possible.
@@ -627,11 +689,7 @@ function fuse_gates(net::Circuit)
 	n = length(net)
 	n ≤ 1 && return deepcopy(net)
 	a = arity(net)
-	fanout = zeros(Int, nwires(net))
-	for w in net.inputs
-		fanout[w]+= 1
-	end
-	fanout[a + n]+= 1
+	fanout = fanout_vector(net)
 	
 end
 

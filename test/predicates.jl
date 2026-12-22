@@ -136,7 +136,7 @@ end
     # against two-step `evaluate` across all 2^max_wire assignments, and checks
     # that unused upper bits in `merged.lut` are strictly zeroed.
     function verify_absorb(parent::Gate{B,K}, pos::Int, child::Gate{B,K}) where {B,K}
-        merged = @inferred absorb(parent, pos, child)
+        merged = @inferred absorb(parent, pos => child)
         @test !isassoc(merged)
         @test issorted(merged.inputs)
         @test allunique(merged.inputs)
@@ -209,10 +209,10 @@ end
     verify_absorb(p8, 9, c8)
 
     # 6. Error handling: missing wire, capacity overflow, oversized associative gate
-    @test_throws ArgumentError absorb(p6, 99, c6)
+    @test_throws ArgumentError absorb(p6, 99 => c6)
     p_overflow = Gate(false, lut6_p, [7, 4, 5, 6, 8]) # 4 + 4 - 1 = 7 > 6
-    @test_throws ArgumentError absorb(p_overflow, 7, c6)
+    @test_throws ArgumentError absorb(p_overflow, 7 => c6)
     p_wide_assoc = Gate(true, StaticBitVector{64}((UInt(Ops.And),)), collect(1:7))
-    @test_throws ArgumentError absorb(p_wide_assoc, 7, c6)
+    @test_throws ArgumentError absorb(p_wide_assoc, 7 => c6)
 end
 end
