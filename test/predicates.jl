@@ -46,7 +46,7 @@ using .Predicates
 		or2  = Predicates.Circuit{N}(any, 2)
 
 		comp = Predicates.compose(or2, [and2, and2], [[1, 2], [2, 1]])
-		@test length(comp) == 2 # only 1 AND + 1 OR!
+		@test Predicates.ngates(comp) == 2 # only 1 AND + 1 OR!
 		for x1 in (false, true), x2 in (false, true)
 			@test Predicates.evaluate(comp, [x1, x2]) == (x1 && x2)
 		end
@@ -56,7 +56,7 @@ using .Predicates
 		# Nested AND: all(all(x₁, x₂), all(x₃, x₄)) -> outer gate should have arity 4
 		and2 = Predicates.Circuit{N}(all, 2)
 		flat_and = Predicates.compose(and2, [and2, and2], [[1, 2], [3, 4]])
-		@test Predicates.arity(last(flat_and)) == 4
+		@test Predicates.arity(Predicates.lastgate(flat_and)) == 4
 		for mask in 0:15
 			xs = [isodd(mask >> k) for k in 0:3]
 			@test Predicates.evaluate(flat_and, xs) == all(xs)
@@ -66,7 +66,7 @@ using .Predicates
 		inh2 = Predicates.Circuit{N}(setdiff, 2)
 		or2  = Predicates.Circuit{N}(any, 2)
 		flat_inh = Predicates.compose(inh2, [inh2, or2], [[1, 2], [3, 4]])
-		@test Predicates.arity(last(flat_inh)) == 4
+		@test Predicates.arity(Predicates.lastgate(flat_inh)) == 4
 		for mask in 0:15
 			xs = [isodd(mask >> k) for k in 0:3]
 			expected = (xs[1] && !xs[2]) && !(xs[3] || xs[4])
@@ -215,4 +215,61 @@ end
     p_wide_assoc = Gate(true, StaticBitVector{64}((UInt(Ops.And),)), collect(1:7))
     @test_throws ArgumentError absorb(p_wide_assoc, 7 => c6)
 end
+@testset "fuse_gates" begin
+		N = 6
+		and2 = Predicates.Circuit{N}(all, 2)
+		or2  = Predicates.Circuit{N}(any, 2)
+		inh2 = Predicates.Circuit{N}(setdiff, 2)
+		xor2 = Predicates.Circuit{N}(xor, 2)
+		id1  = Predicates.Circuit{N}(identity, 1)
+
+		# 1. Multi-level cone over 5 inputs (at most N): collapses to 1 single LUT gate
+		#    ((x1 ∧ x2) \ (x3 ∨ x4)) ⊻ x5
+		c1 = Predicates.compose(inh2, [and2, or2], [[1, 2], [3, 4]])
+		c2 = Predicates.compose(xor2, [c1, id1], [[1, 2, 3, 4], [5]])
+		@test Predicates.ngates(c2) == 5
+		fused = Predicates.fuse_gates(c2)
+		@test Predicates.ngates(fused) == 1
+		for mask in 0:31
+			xs = [isodd(mask >> k) for k in 0:4]
+			@test Predicates.evaluate(fused, xs) == Predicates.evaluate(c2, xs)
+		end
+
+		# 2. Reconvergent fanout (shared sub-expression feeding 2 branches):
+		#    ((x1 ∧ x2) ∨ x3) ∧ ((x1 ∧ x2) ⊻ x4) -> 4 inputs, collapses to 1 gate
+		b1 = Predicates.compose(or2, [and2, id1], [[1, 2], [3]])
+		b2 = Predicates.compose(xor2, [and2, id1], [[1, 2], [4]])
+		reconv = Predicates.compose(and2, [b1, b2], [[1, 2, 3], [1, 2, 3, 4]])
+		@test Predicates.ngates(reconv) == 6
+		fused_reconv = Predicates.fuse_gates(reconv)
+		@test Predicates.ngates(fused_reconv) == 1
+		for mask in 0:15
+			xs = [isodd(mask >> k) for k in 0:3]
+			@test Predicates.evaluate(fused_reconv, xs) == Predicates.evaluate(reconv, xs)
+		end
+
+		# 3. Wide associative gate (more than N inputs) fed by 2-input AND gates:
+		#    OR of 6 disjoint 2-input ANDs (12 inputs, 7 gates -> 2 bucket LUTs + 1 OR = 3 gates)
+		or6 = Predicates.Circuit{N}(any, 6)
+		wide = Predicates.compose(or6, [and2 for _ in 1:6], [[2k - 1, 2k] for k in 1:6])
+		@test Predicates.ngates(wide) == 7
+		fused_wide = Predicates.fuse_gates(wide)
+		@test Predicates.ngates(fused_wide) == 3
+		for mask in 0:4095
+			xs = [isodd(mask >> k) for k in 0:11]
+			@test Predicates.evaluate(fused_wide, xs) == Predicates.evaluate(wide, xs)
+		end
+
+		# 4. Wide INHIBIT gate (more than N inputs): preserves asymmetric first input x1
+		#    x1 \ ((x2 ∧ x3) ∨ (x4 ∧ x5) ∨ (x6 ∧ x7) ∨ (x8 ∧ x9) ∨ (x10 ∧ x11) ∨ (x12 ∧ x13))
+		inh7 = Predicates.Circuit{N}(setdiff, 7)
+		wide_inh = Predicates.compose(inh7, [id1; [and2 for _ in 1:6]],
+			[[1]; [[2k, 2k + 1] for k in 1:6]])
+		fused_inh = Predicates.fuse_gates(wide_inh)
+		@test Predicates.ngates(fused_inh) < Predicates.ngates(wide_inh)
+		for _ in 1:200
+			xs = rand(Bool, 13)
+			@test Predicates.evaluate(fused_inh, xs) == Predicates.evaluate(wide_inh, xs)
+		end
+	end
 end

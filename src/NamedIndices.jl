@@ -3,8 +3,7 @@
 Clones of integer types with different roles.
 """
 module NamedIndices
-export NamedIndex, @NamedIndex
-export AbstractKeyedVector, KeyedVector
+export NamedIndex, @NamedIndex, AbstractKeyedVector, KeyedVector
 #««1 NamedIndex
 #««2 Type definition
 """    NamedIndex{Role,T}
@@ -138,6 +137,12 @@ Base.push!(v::KeyedVector, x) = (push!(v.vec, x); v)
 Base.append!(v::KeyedVector, itr) = (append!(v.vec, itr); v)
 Base.resize!(v::KeyedVector, n::Integer) = (resize!(v.vec, n); v)
 Base.copy(v::KeyedVector{K}) where {K} = KeyedVector{K}(copy(v.vec))
+Base.sizehint!(v::KeyedVector, n) = (sizehint!(v.vec, n); v)
+@inline function Base.copyto!(dst::KeyedVector{K}, doff::K,
+	src::AbstractKeyedVector{K}, soff::K, n::Int) where{K}
+	copyto!(dst.vec, doff, src.vec, soff, n)
+	return dst
+end
 
 #»»1
 #««2 Views
@@ -185,6 +190,5 @@ Base.@propagate_inbounds Base.getindex(kv::KeyedSubVector{L}, i::L) where {L} =
 @inline Base.getindex(parent::AbstractKeyedVector{K},
 	indices::AbstractKeyedVector{L,K}) where {K,L} =
 	KeyedVector{L}([parent[k] for k in indices])
-
-
+#»»1
 end # module NamedIndices

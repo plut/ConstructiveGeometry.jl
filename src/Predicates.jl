@@ -1,5 +1,4 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
-isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
 # FIXME: an older version of this file, with a different API,
 # was in commit 4b2aac8.
 # This version is better! align other files as needed.
@@ -12,13 +11,11 @@ using StaticArrays
 
 using ..BasicGeometry: _throw_argerror, _throw_dimmismatch, ArrayVec,
 	uniquesort!
-using ..NamedIndices: @NamedIndex
-@NamedIndex Wire w
-@NamedIndex GateId g
-public Circuit, Transitions, compose, evaluate
+public Circuit, Transitions, compose, evaluate, fuse_gates
 
 # a trivial helper, mainly for readability
 hasbit(word, position) = isodd(word >> (position - 1))
+
 #««1 `StaticBitVector`
 const WORD_BITS = 8 * sizeof(UInt)
 const WORD_MASK = WORD_BITS - 1
@@ -46,7 +43,6 @@ StaticBitVector{B}(words::Unsigned...) where{B} = StaticBitVector{B}(words)
 		w = words[n] | (UInt(Bool(x)) << (j & WORD_MASK))
 		words = Base.setindex(words, w, n)
 	end
-#  	@assert(count == B, "must take $B parameters")
 	count ≠ B && _throw_argerror("must take ", B, " parameters, found ", count)
 	return StaticBitVector{B}(words)
 end
@@ -83,6 +79,7 @@ Base.:(⊻)(a::Transition, b::Transition) = Transition(UInt8(a) ⊻ UInt8(b))
 Base.:(~)(a::Transition) = One ⊻ a
 end
 using .Transitions
+
 #««2 Evaluation
 function pack_bits(bits)
 	row = 0
@@ -162,7 +159,7 @@ end # module Ops
 
 A single gate, encoded either in a `StaticBitVector{B,K}`,
 or as an associative function."""
-struct Gate{B,K,V<:AbstractVector{Wire{Int}}}
+struct Gate{B,K,V<:AbstractVector{Int}}
 	assoc::Bool
 	lut::StaticBitVector{B,K}
 	inputs::V # length(inputs) is the arity
@@ -172,8 +169,7 @@ arity(gate::Gate) = length(gate.inputs)
 "identity of the associative operator, if any."
 assoc_op(gate) = Ops.Op(gate.lut.words[1])
 
-@inline evaluate(gate::Gate, wires::AbstractVector{T}) where{T} =
-	evaluate(T, gate, wires)
+@inline evaluate(gate::Gate, wires) = evaluate(eltype(wires), gate, wires)
 function evaluate(::Type{T}, gate::Gate, wires) where{T}
 	inputs = (wires[i] for i in gate.inputs)
 	!isassoc(gate) && return bit_eval(T, gate.lut, inputs)
@@ -237,7 +233,7 @@ with each gate having a maximum of 6 inputs.
 `B` is always `1<<N`.
 `K` is always `(1<<N) / WORD_BITS`.
 """
-struct Circuit{N,B,K} <: AbstractVector{Gate{B,K,SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}}
+struct Circuit{N,B,K}
 	arity::Int
 	assoc::BitVector
 	# Representations of the gates
@@ -252,19 +248,23 @@ struct Circuit{N,B,K} <: AbstractVector{Gate{B,K,SubArray{Int,1,Vector{Int},Tupl
 	#  * maximum(inputs) ≤ arity + length(lut)
 end
 arity(net::Circuit) = net.arity
-Base.size(net::Circuit) = (length(net.lut),)
-nwires(net::Circuit) = arity(net) + length(net)
+ngates(net::Circuit) = length(net.lut)
+nwires(net::Circuit) = arity(net) + ngates(net)
 
-@inline _assoc_circuit(::Type{Circuit{N,B,K}}, marker, arity) where{N,B,K} =
+isinput(net::Circuit, w) = w ≤ arity(net)
+isgate(net::Circuit, w) = !isinput(net, w)
+gate_index(net::Circuit, w) = w - arity(net)
+output_wire(net::Circuit, g) = g + arity(net)
+input_wires(net::Circuit) = Base.OneTo(arity(net))
+Base.@propagate_inbounds function source_gate(net::Circuit, w)
+	@boundscheck isgate(net, w) || throw(BoundsError(net, w))
+	return gate(net, gate_index(net, w))
+end
+
+@inline _assoc_circuit(::Type{Circuit{N,B,K}}, op::Ops.Op, arity) where{N,B,K}=
 	Circuit{N,B,K}(arity, trues(1),
-		[StaticBitVector{B,K}(ntuple(_->UInt(marker), Val(K)))],
+		[StaticBitVector{B,K}(ntuple(_->UInt(op), Val(K)))],
 		Int[arity], collect(1:arity))
-
-@inline _empty_circuit(::Circuit{N,B,K}, arity) where{N,B,K} =
-	Circuit{N,B,K}(arity, trues(0), StaticBitVector{B,K}[], Int[], Int[])
-@inline _wire_dict(::Circuit{N,B,K}) where{N,B,K} =
-	Dict{Gate{B,K,Vector{Int}},Int}()
-
 # Constructors (single-gate circuit): explicit function or assoc cases
 Circuit{N}(etc...) where{N} =
 	Circuit{N,1<<N,cld(1<<N,WORD_BITS)}(etc...)
@@ -274,7 +274,8 @@ function Circuit{N,B,K}(f::Function, arity) where {N,B,K}
 	nrows = 1 << arity
 	lut = StaticBitVector{B}((i < nrows &&
 		f((hasbit(i, b) for b in 1:arity)...) for i in 0:B-1))
-	return Circuit{N,B,K}(arity, falses(1), [lut], [arity], collect(1:arity))
+	return Circuit{N,B,K}(arity, falses(1), [lut], [arity],
+		collect(Base.OneTo(arity)))
 end
 
 Circuit{N,B,K}(::typeof(all), arity) where{N,B,K} =
@@ -286,20 +287,28 @@ Circuit{N,B,K}(::typeof(xor), arity) where {N,B,K} =
 Circuit{N,B,K}(::typeof(setdiff), arity) where {N,B,K} =
 	_assoc_circuit(Circuit{N,B,K}, Ops.Inhibit, arity)
 
-
-Base.@propagate_inbounds function gate_range(net::Circuit, i::Int)
-	start = isone(i) ? one(eltype(net.gate_offset)) : net.gate_offset[i - 1] + 1
-	stop = net.gate_offset[i]
+Base.@propagate_inbounds function gate_range(net::Circuit, g)
+	start = isone(g) ? one(eltype(net.gate_offset)) : net.gate_offset[g - 1] + 1
+	stop = net.gate_offset[g]
 	return start:stop
 end
-Base.@propagate_inbounds function Base.getindex(net::Circuit, i::Int)
-	@boundscheck checkbounds(net, i)
+Base.@propagate_inbounds function gate(net::Circuit, g)
+	@boundscheck checkbounds(net.lut, g)
 	@inbounds begin
-		range = gate_range(net, i)
-		return Gate(net.assoc[i], net.lut[i], view(net.inputs, range))
+		range = gate_range(net, g)
+		return Gate(net.assoc[g], net.lut[g], view(net.inputs, range))
 	end
 end
+lastgate(net::Circuit) = gate(net, ngates(net))
+gates(net::Circuit) = (gate(net, g) for g in 1:ngates(net))
 
+@inline _empty_circuit(net::Circuit{N,B,K}, a = arity(net)) where{N,B,K} =
+	(Circuit{N,B,K}(a, trues(0), StaticBitVector{B,K}[], Int[], Int[]),
+	Dict{Gate{B,K,Vector{Int}},Int}())
+@inline _wire_map(net::Circuit) = collect(Base.OneTo(nwires(net)))
+
+
+#««2 Evaluation
 _alloc_wires(::Type{Bool}, n) = BitVector(undef, n)
 _alloc_wires(::Type{T}, n) where{T} = Vector{T}(undef, n)
 """    evaluate([T = eltype(inputs),] circuit, inputs)
@@ -309,13 +318,13 @@ Evaluates the boolean circuit.
 evaluate(c::Circuit, inputs; kw...)  =
 	evaluate(eltype(inputs), c, inputs; kw...)
 function evaluate(::Type{T}, net::Circuit, inputs;
-		wires = _alloc_wires(T, nwires(net))) where{T}
-	a = arity(net)
-	a ≠ length(inputs) && _throw_argerror("Bad arity")
-	# FIXME: unpack inputs into the wires there, check arity at the end
-	view(wires, 1:a) .= inputs
-	@inbounds for (i, gate) in enumerate(net)
-		wires[a + i] = evaluate(gate, wires)
+		wires::AbstractVector{T} = _alloc_wires(T, nwires(net))) where{T}
+	arity(net) ≠ length(inputs) && _throw_argerror("Bad arity")
+	for (i, x) in enumerate(inputs)
+		@inbounds wires[i] = x
+	end
+	@inbounds for (i, gate) in enumerate(gates(net))
+		wires[output_wire(net, i)] = evaluate(gate, wires)
 	end
 	return last(wires)
 end
@@ -334,18 +343,18 @@ function derivative(net::Circuit, index, inputs;
 	a ≠ length(inputs) && _throw_argerror("Bad arity, expected ", a)
 	1 ≤ index ≤ a || _throw_argerror("Variable index out of bounds: ", index)
 	@inbounds for k in 1:a
-		wires[k] = (k == index) ? Transitions.Rise : Transition(Bool(inputs[k]))
+		wires[k] = (k == index) ? Transitions.Rise :
+			Transition(Bool(inputs[k]))
 	end
-	return evaluate(Transition, net, view(wires, 1:a); wires)
+	return evaluate(Transition, net, @view(wires[1:a]); wires)
 end
 #««1 Composition
 #««2 Associative gate flattening
 @inline assoc_extend!(inputs, op, net::Circuit, wire) =
-	assoc_extend_ok!(inputs, op, net, wire) || push!(inputs, wire)
-@inline function assoc_extend_ok!(inputs, op, net::Circuit, wire)
-	j = wire - arity(net)
-	j ≤ 0 && return false
-	gate = net[j]
+	try_assoc_extend!(inputs, op, net, wire) || push!(inputs, wire)
+@inline function try_assoc_extend!(inputs, op, net::Circuit, wire)
+	isgate(net, wire) || return false
+	gate = @inbounds source_gate(net, wire)
 	isassoc(gate) || return false
 	assoc_op(gate) == op || return false
 	append!(inputs, gate.inputs)
@@ -393,26 +402,26 @@ function push_gate!(net::Circuit, gate::Gate, wire_id)
 	wire_id[g] = output
 	return output
 end
-"""    rewire!(dest, src, input_wires)
+"""    rewire!(dest, src, input_map)
 Rewires `src` into `dest`, translating the wires.
- - `input_wires`: list of `dest` labels for the input wires of `src`;
+ - `input_map`: list of `dest` labels for the input wires of `src`;
  - `wire_id`: Dict from `dest`'s canonicalized gate to their output wire id.
 
 Optional:
- - `wire_map`: an `Int[]` buffer translating wires from `src` to `dest`.
+ - `wire_map`: a `Vector{Int}` translating wires from `src` to `dest`.
 """
-function rewire!(dest::Circuit, src::Circuit, input_wires, wire_id;
-		wire_map = sizehint!(Int[], nwires(src)))
+function rewire!(dest::Circuit, src::Circuit, input_map, wire_id;
+		wire_map = (sizehint!(Int[], nwires(src))))
 	a = arity(src)
-	length(input_wires) ≠ a &&
-		_throw_argerror("Expected ", a, " input wires; got ", length(input_wires))
+	length(input_map) ≠ a &&
+		_throw_argerror("Expected ", a, " input wires; got ", length(input_map))
 	# Maps the wires of `src` to the destination
 	resize!(wire_map, nwires(src))
-	copyto!(wire_map, 1, input_wires, 1, a)
+	copyto!(wire_map, 1, input_map, 1, a)
 
-	@inbounds for (i, gate) in enumerate(src)
-		g = rewire(gate, wire_map)
-		wire_map[a + i] = push_gate!(dest, g, wire_id)
+	@inbounds for (i, gate) in enumerate(gates(src))
+		rewired = rewire(gate, wire_map)
+		wire_map[output_wire(src, i)] = push_gate!(dest, rewired, wire_id)
 	end
 
 	return last(wire_map)
@@ -432,11 +441,10 @@ function compose(outer::Circuit, children, input_maps;
 	n ≠ length(input_maps) && _throw_argerror("Expected ", n, ", got ",
 		length(input_maps))
 
-	dest = _empty_circuit(outer, new_arity)
-	wire_id = _wire_dict(dest)
+	dest, wire_id = _empty_circuit(outer, new_arity)
 	# local to global wire renaming map. We reuse the allocated buffer
 	# across calls:
-	wire_map = Int[]
+	wire_map = _wire_map(dest)
 
 	# rewire onto dest, first all the children, then the outer circuit:
 	children_output = [rewire!(dest, child, m, wire_id; wire_map)
@@ -539,7 +547,7 @@ end
 
 If the two gates can be fused, returns `(true, merged_gate.inputs)`.
 Otherwise, returns `(false, _)`."""
-function merge_inputs(parent::Gate{B,K}, (position, child))
+function merge_inputs(parent::Gate{B,K}, (position, child)) where{B,K}
 	N = trailing_zeros(B)
 	buf = ArrayVec{N,Int}()
 	for w in parent.inputs
@@ -556,11 +564,11 @@ function merge_inputs(parent::Gate{B,K}, (position, child))
 	sort!(buf)
 	return (true, buf)
 end
-"""    absorb(parent_gate, position => child_gate)
+"""    try_absorb(parent_gate, position => child_gate)
 
 Substitutes `child_gate` at the given input `position` of `parent_gate`,
-returning the composed gate."""
-function absorb(parent::Gate{B,K}, (position, child)) where{B,K}
+returning the composed gate, or `nothing` in case of failure."""
+function try_absorb(parent::Gate{B,K}, (position, child)::Pair{Int,<:Gate{B,K}}) where{B,K}
 	N = trailing_zeros(B)
 	arity(parent) ≤ N || _throw_argerror("parent arity too large: ", N)
 	arity(child) ≤ N || _throw_argerror("child arity too large: ", N)
@@ -569,7 +577,7 @@ function absorb(parent::Gate{B,K}, (position, child)) where{B,K}
 
 	# collect and deduplicate the inputs of the fused gate:
 	check, new_inputs = merge_inputs(parent, position => child)
-	check || _throw_argerror("cannot merge gates")
+	check || return nothing
 
 	# map parent, child positions into `new_inputs`;
 	# 0 represents the substituted (killed) wire:
@@ -600,6 +608,15 @@ function absorb(parent::Gate{B,K}, (position, child)) where{B,K}
 	merged_lut = StaticBitVector{B,K}(merged_words)
 	return Gate(false, merged_lut, collect(new_inputs))
 end
+"""    absorb(parent_gate, position => child_gate)
+
+Substitutes `child_gate` at the given input `position` of `parent_gate`,
+returning the composed gate; or throws."""
+@inline function absorb(parent::Gate, (position, child))
+	merged = try_absorb(parent, position => child)
+	isnothing(merged) && _throw_argerror("Cannot merge gates")
+	return merged
+end
 #««2 Circuit fusing
 """    fanout_vector(net)
 
@@ -611,24 +628,28 @@ function fanout_vector(net::Circuit)
 		f[w]+= 1
 	end
 	# protect the output wire from elimination
-	!isempty(net) && (f[nwires(net)]+= 1)
+	ngates(net) > 0 && (f[nwires(net)]+= 1)
 	return f
+end
+"helper function: is this wire the output of a collapsible gate?"
+@inline function iscollapsible(net::Circuit, collapsible::BitVector, wire)
+	isinput(net, wire) && return false
+	return @inbounds collapsible[gate_index(net, wire)]
 end
 """    regroup_assoc_inputs(circuit, gate, collapsible, fanout, wire_id)
 
 This helper is run before pushing the assoc `gate` onto the circuit.
 It tries to regoup many small inputs into fewer larger inputs.
 """
-@inline function pack_assoc_inputs(net::Circuit{N,B,K}, gate, collapsible,
-		fanout::Vector{Int}, wire_id) where{N,B,K}
-	a = arity(net)
+@inline function pack_assoc_inputs(net::Circuit{N,B,K}, gate::Gate{B,K},
+		collapsible::BitVector, fanout, wire_id) where{N,B,K}
 	op = assoc_op(gate)
 	bucket_op = (op == Ops.Inhibit) ? Ops.Or : op
 	op_lut = StaticBitVector{B,K}(ntuple(_->UInt(bucket_op), Val(K)))
 	
 	wires = (op==Ops.Inhibit) ? @view(gate.inputs[2:end]) : @view(gate.inputs[:])
 	new_inputs = Int[]
-	op == Ops.Inhibit && push!(new_inputs, first(g.inputs))
+	op == Ops.Inhibit && push!(new_inputs, first(gate.inputs))
 	used = falses(length(wires))
 	
 	for i in eachindex(wires)
@@ -637,60 +658,122 @@ It tries to regoup many small inputs into fewer larger inputs.
 		w1 = wires[i]
 		# if this wire is a primary input, or is too wide,
 		# it cannot be collapsed; we swallow it intact.
-		if w1 ≤ a || !collapsible[w1 - a]
+		if !iscollapsible(net, collapsible, w1)
 			push!(new_inputs, w1)
 			continue
 		end
-		new_gate = collect_inputs(net[w1 - a])
-		new_out = w1 - a
+		new_gate = collect_inputs(@inbounds source_gate(net, w1))
+		new_out = w1
 		merged_gates = false
 		for j in (i+1):length(wires)
 			used[j] && continue
 			wj = wires[j]
-			(wj ≤ a || !collapsible[wj - a]) && continue
-			child_j = net[w1 - a]
+			iscollapsible(net, collapsible, wj) || continue
+			child_j = source_gate(net, wj)
+
 			# try to build a new associative gate with w1, wj
 			candidate = Gate(true, op_lut, SA[new_out, wj])
-			ok1, _ = merge_inputs(candidate, new_out => new_gate)
-			ok1 || continue
-			step1 = absorb(candidate, new_out => new_gate)
+			step1 = try_absorb(candidate, new_out => new_gate)
+			isnothing(step1) && continue
 
-			ok2, _ = merge_inputs(candidate, wj => child_j)
-			ok2 || continue
+			step2 = try_absorb(step1, wj => child_j)
+			isnothing(step2) && continue
+			new_gate = step2
 			# the new gate is built, append it to the circuit
-			# FIXME: we should include the `merge_inputs` in `absorb`.
-			# Also, somehow align those names.
-			# And make a multi-argument version.
-			new_gate = absorb(step1, wj => child_j)
-
 			new_out = push_gate!(net, new_gate, wire_id)
-			push!(collapsible, true)
-			push!(fanout, 1)
+			if gate_index(net, new_out) > length(collapsible)
+				push!(collapsible, true)
+				push!(fanout, 1)
+			end
 
 			# and mark the operation as done:
 			used[j] = true
 			fanout[wj]-= 1
 			merged_gates = true
-	end
-	if !merged_gates
-		push!(new_inputs, w1)
-	else
-		fanout[w1]-= 1
-		push!(new_inputs, new_out)
+		end
+		if !merged_gates
+			push!(new_inputs, w1)
+		else
+			fanout[w1]-= 1
+			push!(new_inputs, new_out)
+		end
 	end
 	return Gate(true, gate.lut, new_inputs)
+end
+"""    compact_circuit(circuit, root_wire)
+"""
+function compact_circuit(net::Circuit, root_wire)
+	a = arity(net)
+	live = falses(ngates(net))
+	if isgate(net, root_wire)
+		live[gate_index(net, root_wire)] = true
+	end
+	for g in ngates(net):-1:1
+		live[g] || continue
+		for w in (@inbounds gate(net, g)).inputs
+			isgate(net, w) && (live[@inbounds gate_index(net, w)] = true)
+		end
+	end
+	all(live) && root_wire == nwires(net) && return net
+	dst, wire_id = _empty_circuit(net)
+	wire_map = _wire_map(net)
+	for (i, gate) in enumerate(gates(net))
+		live[i] || continue
+		w = push_gate!(dst, rewire(gate, wire_map), wire_id)
+		wire_map[@inbounds output_wire(net, i)] = w
+	end
+	return dst
+end
+@inline function absorption_score(dst::Circuit, gate::Gate,
+		collapsible::BitVector, fanout::Vector{Int}, wire::Int)
+	iscollapsible(dst, collapsible, wire) || return typemax(Int)
+	child = @inbounds source_gate(dst, wire)
+	ok, buf = merge_inputs(gate, wire => child)
+	ok || return typemax(Int)
+	return length(buf) - arity(gate) - 100 * isone(fanout[wire])
 end
 """    fuse_gates(circuit)
 
 Returns a copy, with gates fused where possible.
-XXX algorithm
+XXX explain algorithm
 """
-function fuse_gates(net::Circuit)
-	n = length(net)
-	n ≤ 1 && return deepcopy(net)
-	a = arity(net)
-	fanout = fanout_vector(net)
-	
+function fuse_gates(src::Circuit{N}) where{N}
+	n = ngates(src)
+	n ≤ 1 && return deepcopy(src)
+	src_fanout = fanout_vector(src)
+
+	dst, wire_id = _empty_circuit(src)
+	wire_map = _wire_map(src)
+	dst_fanout = [src_fanout[w] for w in input_wires(src)]
+	collapsible = BitVector()
+
+	for (i, orig_gate) in enumerate(gates(src))
+		gate = collect_inputs(rewire(orig_gate, wire_map))
+		if !isassoc(gate) || arity(gate) ≤ N
+			while !isempty(gate.inputs)
+				best_score, best_i = findmin(w->absorption_score(dst, gate,
+					collapsible, dst_fanout, w), gate.inputs)
+				# if there is nothing left to group:
+				best_score == typemax(best_score) && break
+				wire = gate.inputs[best_i]
+				gate = absorb(gate, wire => @inbounds source_gate(dst, wire))
+				dst_fanout[wire]-= 1
+			end
+		end
+		if isassoc(gate) && arity(gate) ≥ 3
+			gate = pack_assoc_inputs(dst, gate, collapsible, dst_fanout, wire_id)
+		end
+		src_wire = output_wire(src, i)
+		dst_wire = push_gate!(dst, gate, wire_id)
+		wire_map[src_wire] = dst_wire
+		if gate_index(dst, dst_wire) > length(collapsible)
+			push!(collapsible, arity(gate) ≤ N)
+			push!(dst_fanout, src_fanout[src_wire])
+		else
+			dst_fanout[dst_wire]+= src_fanout[src_wire]
+		end
+	end
+	return compact_circuit(dst, wire_map[nwires(src)])
 end
 
 #»»1
