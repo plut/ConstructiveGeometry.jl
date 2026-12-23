@@ -70,7 +70,7 @@ end
 L∞(a) = maximum(abs, a)
 L∞(a, b) = L∞(b .- a)
 "are points a and b identical?"
-samepoint(a, b, ε) = sum(abs, a .- b) ≤ ε
+samepoint(a, b, ε) = L∞(a, b) ≤ ε
 "are 2d points (a, b, c) collinear?"
 collinear2(a, b, c, ε) = abs(det2(a, b, c)) ≤ ε
 "are 3d points (a, b, c) collinear?"
@@ -81,12 +81,18 @@ collinear3(a, b, c, ε) = sum(abs, wide_cross(a .- b, c .- b)) ≤ ε
 	T = eltype(first(a))
 	na = maximum(L∞, a)
 	nb = maximum(L∞, b)
+	# Coordinates of both triangles carry rounding noise;
+	# the floating-point representation scales the intrinsic noise eps(T)
+	# by a factor max(|a|, |b|).
+	# We scale this up by 2^5 so that operations on pure noise
+	# remain snapped to zero.
 	return max(T(ε), 32eps(T) * max(na, nb))
 end
-"tests if all vertices of a lie on the plane defined by b"
+@inline plane_tolerance(n, ε) = ε * sum(abs, n)
+"tests if all vertices of `a` lie on the plane defined by `b`"
 @inline function on_plane(a, b, ε)
 	n = cross(b[2] - b[1], b[3] - b[1])
-	δ = ε * L∞(n)
+	δ = plane_tolerance(n, ε)
 	return !iszero(n) && all(p->abs(dot(n, p-b[1])) ≤ δ, a)
 end
 @inline function coplanar(a, b, ε = 0)
@@ -342,7 +348,7 @@ function inter(a, b, ε = zero(eltype(eltype(a))))
 
 	normalB = cross(b2 - b1, b3 - b1)
 	@assert(!iszero(normalB), "degenerate triangle B")
-	δ = ε * L∞(normalB)
+	δ = plane_tolerance(normalB, ε)
 
 	da1 = dot(normalB, a1 - b1)
 	da2 = dot(normalB, a2 - b1)
@@ -384,7 +390,7 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, normalB, ε)
 	# Classify B against A's supporting plane
 	normalA = cross(a2 - a1, a3 - a1)
 	@assert(!iszero(normalA), "degenerate triangle A")
-	δ = ε * L∞(normalA)
+	δ = plane_tolerance(normalA, ε)
 	db1 = dot(normalA, b1 - a1)
 	db2 = dot(normalA, b2 - a1)
 	db3 = dot(normalA, b3 - a1)
@@ -530,7 +536,7 @@ through vertex `a1` (`|da1| ≤ ε`) and the opposite edge `(a2, a3)`."""
 function inter_arrow((a1, a2, a3), (u1, u2, u3), (da1, da2, da3),
 		(b1, b2, b3), labels_b, normalB, ε)
 	proj = Projector(normalB, b1)
-	@assert abs(da1) ≤ ε * L∞(normalB)
+	@assert abs(da1) ≤ plane_tolerance(normalB, ε)
 
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
 	# Interior of segment (a2, a3) pierces plane B
@@ -573,6 +579,8 @@ end
 
 Computes the intersection polygon (0 to 6 vertices)
 of two counterclockwise 2D triangles.
+Uses Sutherland-Hodgman's clippping: triangle `a` is successively clipped
+by each of the half-planes defining `b`.
 """
 function inter_triangle2((a1, a2, a3), labels_a, (b1, b2, b3), labels_b,
 	ε = zero(eltype(a1)))

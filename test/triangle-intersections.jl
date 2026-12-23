@@ -317,6 +317,35 @@ end
 	@test @inferred TI.coplanar(a, b, .001)
 	@test length(TI.inter(a, b, .001)) == 4
 end
+@testset "Coordinatewise distances at diagonal features" begin
+	for T in (Float32, Float64)
+		ε = T(1/64)
+		o = zero(SVector{3, T})
+		p = SVector{3, T}(1, 0, 0)
+		d = SVector{3, T}(1, 1, 1)
+		# Each coordinate fits in ε even though the Euclidean length exceeds ε.
+		@test TI.samepoint(o, ε*d, ε)
+		@test TI.degeneracy((o, ε*d, p), ε) == TC.edge12
+		@test TI.degeneracy((o, ε*d, 2ε*d), ε) == TC.interior
+
+		# The normal is (1, 1, 1). Moving by ε in each coordinate
+		# changes x + y + z by 3ε.
+		a = (p, SVector{3, T}(0, 1, 0), SVector{3, T}(0, 0, 1))
+		for (gap, near) in ((3ε/4, true), (5ε/4, false))
+			b = map(x -> x + gap*d, a)
+			@test TI.coplanar(a, b, ε) == near
+			@test !isempty(TI.inter(a, b, ε)) == near
+
+			# Along (t, t, 0) the cuts end at 1/2 and start at 1/2 + gap.
+			u = (SVector{3, T}(0, -2, 0), SVector{3, T}(2, 0, 0),
+							 SVector{3, T}(-1, 1, 0))
+			v = (SVector{3, T}(1+gap, 1+gap, -1), SVector{3, T}(gap, gap, 1),
+							 SVector{3, T}(2+gap, 2+gap, 1))
+			@test length(TI.inter(u, v, ε)) == Int(near)
+			@test length(TI.inter(v, u, ε)) == Int(near)
+		end
+	end
+end
 using FixedPointNumbers: Fixed
 @testset "Fixed input, floating construction" begin
 	 for T in (Fixed{Int64,10}, Fixed{Int64,16})
