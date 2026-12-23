@@ -376,9 +376,13 @@ Base.@propagate_inbounds wide_det2(u, v) =
 	wide_mul(u[1], v[2]) - wide_mul(u[2], v[1])
 """    orient2(a, b, c)
 Determinant of the triangle (abc), as a `Float64`,
-returning the correct orientation (Shewchuck's rounding).
-Exact nonzero determinants are never rounded to zero, but to ±nextfloat(0.)
-Positive for counterclockwise, rounded to 0 when small enough."""
+returning the correct orientation (Shewchuck's rounding); positive for ↺.
+
+For floating inputs, values below the noise threshold are snapped to
+collinearity.
+
+For exact inputs, nonzero determinants are never rounded to zero,
+but to ±nextfloat(0.)"""
 Base.@propagate_inbounds orient2(a, b, c) =
 	_orient2(Tuple{eltype(a), eltype(b), eltype(c)}, a, b, c)
 
@@ -388,6 +392,8 @@ Base.@propagate_inbounds function _orient2(::Type{<:NTuple{3, Base.IEEEFloat}},
 	p, q = u[1] * v[2], u[2] * v[1]
 	d, scale = p - q, abs(p) + abs(q)
 	!isfinite(scale) && return d
+	# Rounding noise ν on p, q is about eps()*(|p| + |q|).
+	# Snapping below 8ν  allows to surely snap the noise.
 	abs(d) > max(floatmin(Float64), 8eps() * scale) && return d
 	any(iszero, (u[1], v[2])) && any(iszero, (u[2], v[1])) && return 0.0
 	return _orient2_exact(Rational{BigInt}, a, b, c)
