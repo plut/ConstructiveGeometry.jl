@@ -243,6 +243,20 @@ macro match_signs(etc...)
 	return build(1, expr2, "")
 end
 #««1 2d intersections
+"""    edge_tolerance(a, b, c, ε)
+Given a triangle (abc) and a distance tolerance ε, computes the
+area tolerance below which a point is snapped to an edge.
+"""
+@inline function edge_tolerance(a, b, c, ε)
+	# in `inter_touch`, we use the three areas (abp), (bcp), (cap)
+	# write p = αa+βb+γc, α+β+γ=1 (barycentric coordinates), then
+	# ‖p-b‖∞ ≤ (α+γ)·diameter; thus, if α,γ ≤ ε/(2 diameter), then
+	# ‖p-b‖∞ ≤ ε.
+	diameter = max(norm(b - a, Inf), norm(c - b, Inf), norm(a - c, Inf))
+	# The 0.25 bound prevents three coordinates from triggering
+	# simultaneously (since at least one of α,β,γ is ≥ 1/3).
+	return abs(orient2(a,b, c)) * min(ε / (2diameter), oftype(diameter, .25))
+end
 """    inter_segment2_halfplane(s::IntersectionData, (p, q), l)
 
 Intersects `s` with the closed half-plane defined by `det(p,q,x) ≥ 0`,

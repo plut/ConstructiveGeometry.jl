@@ -107,7 +107,7 @@ end
 
 """    orient_snap(d, p, q)
 Snap test for almost-collinear vectors."""
-@inline orient_snap(d::Union{Fixed,Integer}, _, _) = d
+@inline orient_snap(d::Union{Fixed,Integer,Rational}, _, _) = d
 @inline orient_snap(d::T, p, q) where{T<:AbstractFloat} =
 	abs(d) ≤ 8*eps(T)*(abs(p) + abs(q)) ? zero(T) : d
 """    orient2(a, b, c)
