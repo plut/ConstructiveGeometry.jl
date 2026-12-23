@@ -68,6 +68,7 @@ end
 # Predicates, etc.
 # for norm we generally use ‖⋅‖∞, which is slightly cheaper than ‖⋅‖²:
 L∞(a) = maximum(abs, a)
+L∞(a, b) = L∞(b .- a)
 "are points a and b identical?"
 samepoint(a, b, ε) = sum(abs, a .- b) ≤ ε
 "are 2d points (a, b, c) collinear?"
@@ -252,22 +253,22 @@ area tolerance below which a point is snapped to an edge.
 	# write p = αa+βb+γc, α+β+γ=1 (barycentric coordinates), then
 	# ‖p-b‖∞ ≤ (α+γ)·diameter; thus, if α,γ ≤ ε/(2 diameter), then
 	# ‖p-b‖∞ ≤ ε.
-	diameter = max(norm(b - a, Inf), norm(c - b, Inf), norm(a - c, Inf))
+	diameter = max(L∞(a, b), L∞(b, c), L∞(c, a))
 	# The 0.25 bound prevents three coordinates from triggering
 	# simultaneously (since at least one of α,β,γ is ≥ 1/3).
 	return abs(orient2(a,b, c)) * min(ε / (2diameter), oftype(diameter, .25))
 end
-"""    inter_segment2_halfplane(s::IntersectionData, (p, q), l)
+"""    inter_segment2_halfplane(s::IntersectionData, (p, q), l, δ)
 
 Intersects `s` with the closed half-plane defined by `det(p,q,x) ≥ 0`,
 using the edge label `l` for the line `(p, q)`.
 The incoming segment is stored in a 0-2 point `IntersectionData`.
+`δ` is an area tolerance.
 """
-function inter_segment2_halfplane(it::IntersectionData, halfplane, l, ε=0)
+function inter_segment2_halfplane(it::IntersectionData, halfplane, l, δ)
 	(b1, b2) = halfplane
 	isempty(it) && return it
 	X = typeof(it)
-	δ = ε * L∞(b2 - b1) # make it homogeneous to a surface
 	@inbounds (a1, (u1, v1)) = it[1]
 	d1 = orient2(b1, b2, a1)
 	if length(it) == 1
@@ -302,13 +303,14 @@ function inter_segment2_triangle2(seg, labels_seg, tri, labels_tri, ε)
 	(a1, a2) = seg
 	(u1, u2) = labels_seg
 	(b1, b2, b3) = tri
+	δ = edge_tolerance(b1, b2, b3, ε)
 	(v1, v2, v3) = labels_tri
 	it0 = IntersectionData{2,typeof(a1)}(
 		a1 => (u1, Constants.interior),
 		a2 => (u2, Constants.interior))
-	it1 = inter_segment2_halfplane(it0, (b2, b3), v2 & v3, ε)
-	it2 = inter_segment2_halfplane(it1, (b3, b1), v3 & v1, ε)
-	it3 = inter_segment2_halfplane(it2, (b1, b2), v1 & v2, ε)
+	it1 = inter_segment2_halfplane(it0, (b2, b3), v2 & v3, δ)
+	it2 = inter_segment2_halfplane(it1, (b3, b1), v3 & v1, δ)
+	it3 = inter_segment2_halfplane(it2, (b1, b2), v1 & v2, δ)
 	return it3
 end
 
@@ -476,36 +478,25 @@ function inter_touch(a1, u1, (b1, b2, b3), labels_b, normalB, ε)
 
 	pa1 = proj(a1)
 	(pb1, pb2, pb3) = proj.((b1, b2, b3))
-	db = abs(normalB[abs(proj.dir)])
-	@assert det2(pb1, pb2, pb3) ≈ db
+	δ = edge_tolerance(pb1, pb2, pb3, ε)
 
-	d12 = cross(pb2 - pb1, pa1 - pb1)
-	δ12 = ε * L∞(pb2 - pb1)
-	d12 < -δ12 && return X()
-	d23 = cross(pb3 - pb2, pa1 - pb2)
-	δ23 = ε * L∞(pb2 - pb3)
-	d23 < -δ23 && return X()
-	d31 = db - d12 - d23
-	δ31 = ε * L∞(pb1 - pb3)
-	@assert abs(d31 - cross(pb1 - pb3, pa1 - pb3)) < 1e-9
-	d31 < -δ31 && return X()
+	d12 = orient2(pb1, pb2, pa1)
+	d12 < -δ && return X()
+	
+	d23 = orient2(pb2, pb3, pa1)
+	d23 < -δ && return X()
+	
+	d31 = orient2(pb3, pb1, pa1)
+	d31 < -δ && return X()
 
-	if d12 ≤ δ12 # pa1 ∈ [pb1, pb2]
-		if d23 ≤ δ23
-			@assert samepoint(pa1, pb2, ε)
-			return X(a1 => (u1, v2))
-		elseif d31 ≤ δ31
-			@assert samepoint(pa1, pb1, ε)
-			return X(a1 => (u1, v1))
-		end
+	if d12 ≤ δ # pa1 ∈ [pb1, pb2]
+		d23 ≤ δ && return X(a1 => (u1, v2)) # pa1 ≈ pb2
+		d31 ≤ δ && return X(a1 => (u1, v1)) # pa1 ≈ pb1
 		return X(a1 => (u1, v1 & v2))
-	elseif d23 ≤ δ23 # pa1 ∈ ]pb2, pb3]
-		if d31 ≤ δ31
-			@assert samepoint(pa1, pb3, ε)
-			return X(a1 => (u1, v3))
-		end
+	elseif d23 ≤ δ # pa1 ∈ ]pb2, pb3]
+		d31 ≤ δ && return X(a1 => (u1, v3)) # pa1 ≈ pb3
 		return X(a1 => (u1, v2 & v3))
-	elseif d31 ≤ δ31
+	elseif d31 ≤ δ # pa1 ∈ ]pb3, pb1[
 		return X(a1 => (u1, v3 & v1))
 	end
 	return X(a1 => (u1, Constants.interior))
@@ -579,23 +570,24 @@ function inter_triangle2((a1, a2, a3), labels_a, (b1, b2, b3), labels_b,
 		a1 => (u1, Constants.interior),
 		a2 => (u2, Constants.interior),
 		a3 => (u3, Constants.interior))
-	poly1 = inter_polygon2_halfplane(poly0, (b2, b3), v2 & v3, ε)
-	poly2 = inter_polygon2_halfplane(poly1, (b3, b1), v3 & v1, ε)
-	poly3 = inter_polygon2_halfplane(poly2, (b1, b2), v1 & v2, ε)
+	δ = edge_tolerance(b1, b2, b3, ε)
+	poly1 = inter_polygon2_halfplane(poly0, (b2, b3), v2 & v3, δ)
+	poly2 = inter_polygon2_halfplane(poly1, (b3, b1), v3 & v1, δ)
+	poly3 = inter_polygon2_halfplane(poly2, (b1, b2), v1 & v2, δ)
 	return poly3
 end
 """    inter_polygon2_halfplane(poly::IntersectionData{6, P}, (b1, b2), l, ε)
 
 Clips a convex polygon `poly` (up to 6 vertices)
 against the closed half-plane `orient2(b1, b2, x) ≥ 0`;
-`l` is the edge label for the line `(b1b2)`.
+`l` is the edge label for the line `(b1b2)`,
+and `δ` is the area tolerance.
 """
-function inter_polygon2_halfplane(poly::IntersectionData{6}, (b1, b2), l, ε)
+function inter_polygon2_halfplane(poly::IntersectionData{6}, (b1, b2), l, δ)
 	X = typeof(poly)
 	n = length(poly)
 	n == 0 && return X()
-	n ≤ 2 && return inter_segment2_halfplane(poly, (b1, b2), l, ε)
-	δ = ε * L∞(b2 - b1)
+	n ≤ 2 && return inter_segment2_halfplane(poly, (b1, b2), l, δ)
 
 	out = X()
 	@inbounds begin
