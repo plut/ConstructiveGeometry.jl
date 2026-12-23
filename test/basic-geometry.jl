@@ -6,14 +6,14 @@ isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
 	v = G.FiniteVector{3, Float64}((1, 2, 3))
 	@test v isa G.FiniteSVector{3, Float64}
 	@test v == SA[1.0, 2.0, 3.0]
-	@test_throws G.NonFiniteNumber G.FiniteVector{2}((NaN, 1.0))
-	@test_throws G.NonFiniteNumber G.FiniteVector{2}((Inf, 0.0))
+	@test_throws G.PredicateError G.FiniteVector{2}((NaN, 1.0))
+	@test_throws G.PredicateError G.FiniteVector{2}((Inf, 0.0))
 	@test_throws DimensionMismatch G.FiniteVector{3}([1.0, 2.0])
 
 	# Idempotent & narrowing conversions
 	@test G.FiniteVector(v) === v
 	@test G.FiniteVector{3}(v) === v
-	@test_throws G.NonFiniteNumber G.FiniteVector{2, Float32}(G.FiniteVector{2, Float64}((1e300, 0.0)))
+	@test_throws G.PredicateError G.FiniteVector{2, Float32}(G.FiniteVector{2, Float64}((1e300, 0.0)))
 
 	# Canonicalize, min, max
 	vc = G.canonicalize(G.FiniteVector{2, Float64}((-0.0, 0.0)))
@@ -28,7 +28,7 @@ isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
 	fva = G.FiniteVectorArray{2}(raw)
 	@test length(fva) == 2
 	@test fva[1] == SA[1.0, 2.0]
-	@test_throws G.NonFiniteNumber G.FiniteVectorArray{2}([SA[1.0, Inf]])
+	@test_throws G.PredicateError G.FiniteVectorArray{2}([SA[1.0, Inf]])
 end
 @testset "PowerOfTwo & wide arithmetic" begin
 	G = BasicGeometry

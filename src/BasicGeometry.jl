@@ -34,6 +34,36 @@ end
 @inline canonicalize(x::Real) = iszero(x) ? zero(x) : x
 @inline canonicalize(v::StaticVector) = canonicalize.(v)
 
+#««2 PowerOfTwo
+struct PowerOfTwo{T} <: Real
+	log::T
+end
+Base.log2(::PowerOfTwo{Val{N}}) where{N} = N
+Base.log2(ε::PowerOfTwo{<:Integer}) = ε.log
+(T::Type{<:Integer})(ε::PowerOfTwo) = one(T) << log2(ε)
+(::Type{Fixed{T,N}})(ε::PowerOfTwo) where{T,N} =
+	reinterpret(Fixed{T,N}, T(ε << Val(N)))
+(T::Type{<:AbstractFloat})(ε::PowerOfTwo) = ldexp(one(T), log2(ε))
+
+Base.promote_rule(::Type{<:PowerOfTwo},
+	T::Type{<:Union{AbstractFloat,Integer,Fixed}}) = T
+
+Base.:(<<)(::PowerOfTwo{Val{N}}, ::Val{S}) where{N,S} =
+	PowerOfTwo(Val(N+S))
+Base.:(<<)(ε::PowerOfTwo{<:Integer}, ::Val{S}) where{S} =
+	PowerOfTwo(log2(ε) + S)
+
+Base.:*(::PowerOfTwo{Val{M}}, ::PowerOfTwo{Val{N}}) where{M,N} =
+	PowerOfTwo(Val(M+N))
+Base.:*(a::PowerOfTwo, b::PowerOfTwo) = PowerOfTwo(log2(a) + log2(b))
+Base.:*(a::PowerOfTwo, x::Integer) = x << log2(a)
+Base.:*(a::PowerOfTwo, x::Fixed) = reinterpret(typeof(x), a * reinterpret(x))
+Base.:*(a::PowerOfTwo, x::AbstractFloat) = ldexp(x, log2(a))
+Base.:*(x::Union{Integer,Fixed,AbstractFloat}, a::PowerOfTwo) = a*x
+Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
+Base.isfinite(::PowerOfTwo) = true
+Base.ispow2(::PowerOfTwo) = true
+
 #««2 `ArrayVec`: stack-allocated vector with bounded capacity
 # FIXME: use this to encode triangle-triangle intersection!
 """    ArrayVec{N,T}
@@ -87,13 +117,51 @@ Base.@propagate_inbounds Base.pop!(v::ArrayVec) =
 	return out
 end
 
-#««2 `FiniteVector`: wrapper with guaranteed `isfinite` and length
-struct NonFiniteNumber{V} <: Exception
-	value::V
+#««2 `Verified`: statically guarantee predicates on values
+struct PredicateError{P,T} <: Exception
+	value::T
+	@inline PredicateError{P}(value) where{P} = new{P,typeof(value)}(value)
 end
-Base.showerror(io::IO, e::NonFiniteNumber) =
-	print(io, "NonFiniteNumber: number must be finite, got $(e.value)")
-@noinline _throw_nonfinite(v) = throw(NonFiniteNumber(v))
+@inline PredicateError(::P, x) where{P<:Function} = PredicateError{P}(x)
+_predicate(::PredicateError{P}) where{P} = P.instance
+Base.showerror(io::IO, e::PredicateError) = print(io,
+	"PredicateError: value $(e.value) failed predicate $(_predicate(e))")
+@noinline _throw_predicate(p, v) = throw(PredicateError(p, v))
+
+@inline istolerance(x) = isfinite(x) && x ≥ 0
+@inline istolerance(::PowerOfTwo) = true
+
+"""    Verified{P, T}
+
+Statically guarantees that a value of type `T` satisfies predicate `P`.
+Extract the value with `verify(predicate, x)`."""
+struct Verified{P, T}
+	value::T
+	@inline Verified{P}(x::T) where{P,T} = new{P,T}(x)
+end
+
+@inline unwrap(x::Verified) = x.value
+@inline unwrap(x) = x
+
+"""    verify([T::Type, ]pred, x)
+
+Unwraps `x` if `pred(x)` holds, or throws `PredicateError`."""
+@inline verify(::P, x::Verified{P}) where {P} = x.value
+@inline function verify(pred, x)
+	y = unwrap(x)
+	pred(y) || _throw_predicate(pred, y)
+	return y
+end
+
+@inline verify(::Type{T}, pred::P, x::Verified{P, T}) where {T, P} = x.value
+@inline function verify(::Type{T}, pred, x) where {T}
+	y = T(unwrap(x))
+	pred(y) || _throw_predicate(pred, y)
+	return y
+end
+
+#««2 `FiniteVector`: statically-guaranteed `isfinite` static vector
+@noinline _throw_nonfinite(v) = throw(PredicateError(isfinite, v))
 @noinline _throw_wrongdim(n, v) = throw(DimensionMismatch("Incompatible vector dimension: expected $n, got $v"))
 
 """    FiniteVector{N,T}
@@ -262,35 +330,6 @@ Base.@propagate_inbounds function Base.setindex!(a::FiniteVectorArray{N,T,D},
 	a.data[I...] = x
 	return a
 end
-
-#««2 PowerOfTwo
-struct PowerOfTwo{T} <: Real
-	log::T
-end
-Base.log2(::PowerOfTwo{Val{N}}) where{N} = N
-Base.log2(ε::PowerOfTwo{<:Integer}) = ε.log
-(T::Type{<:Integer})(ε::PowerOfTwo) = one(T) << log2(ε)
-(::Type{Fixed{T,N}})(ε::PowerOfTwo) where{T,N} =
-	reinterpret(Fixed{T,N}, T(ε << Val(N)))
-(T::Type{<:AbstractFloat})(ε::PowerOfTwo) = ldexp(one(T), log2(ε))
-
-Base.promote_rule(::Type{<:PowerOfTwo},
-	T::Type{<:Union{AbstractFloat,Integer,Fixed}}) = T
-
-Base.:(<<)(::PowerOfTwo{Val{N}}, ::Val{S}) where{N,S} =
-	PowerOfTwo(Val(N+S))
-Base.:(<<)(ε::PowerOfTwo{<:Integer}, ::Val{S}) where{S} =
-	PowerOfTwo(log2(ε) + S)
-
-Base.:*(::PowerOfTwo{Val{M}}, ::PowerOfTwo{Val{N}}) where{M,N} =
-	PowerOfTwo(Val(M+N))
-Base.:*(a::PowerOfTwo, b::PowerOfTwo) = PowerOfTwo(log2(a) + log2(b))
-Base.:*(a::PowerOfTwo, x::Integer) = x << log2(a)
-Base.:*(a::PowerOfTwo, x::Fixed) = reinterpret(typeof(x), a * reinterpret(x))
-Base.:*(a::PowerOfTwo, x::AbstractFloat) = ldexp(x, log2(a))
-Base.:*(x::Union{Integer,Fixed,AbstractFloat}, a::PowerOfTwo) = a*x
-Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
-
 
 #««2 Wide multiplication, dot, cross products
 """    wide_mul(x, y)

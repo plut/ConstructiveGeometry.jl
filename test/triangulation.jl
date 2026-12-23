@@ -17,7 +17,7 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
 	@test isempty(T.triangulate_convex_face([SA[0, 0, 0], SA[1, 1, 1], SA[2, 2, 2]]))
-	@test_throws G.NonFiniteNumber T.triangulate_convex_face([(Inf, 0, 0)])
+	@test_throws G.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
 
 	# Non-convex L-shaped 3D face triangulation
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],
@@ -87,7 +87,7 @@ end
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
 	@test isempty(T.triangulate_convex_face([SA[0, 0, 0], SA[1, 1, 1], SA[2, 2, 2]]))
-	@test_throws BasicGeometry.NonFiniteNumber T.triangulate_convex_face([(Inf, 0, 0)])
+	@test_throws BasicGeometry.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
 
 	# Non-convex L-shaped 3D face (fast vs orth)
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],

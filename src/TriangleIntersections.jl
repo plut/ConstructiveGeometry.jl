@@ -12,7 +12,7 @@ The triangles vertices may be of any type supporting indexation,
 module TriangleIntersections
 using LinearAlgebra
 using ..BasicGeometry: det2, orient2, wide_cross, wide_dot, wide_div, wide_mul,
-	ArrayVec
+	ArrayVec, istolerance, verify, Verified
 using ..Projectors
 using StaticArrays
 
@@ -77,6 +77,7 @@ collinear2(a, b, c, ε) = abs(det2(a, b, c)) ≤ ε
 collinear3(a, b, c, ε) = sum(abs, wide_cross(a .- b, c .- b)) ≤ ε
 "distance tolerance, at the scale of the coordinates"
 @inline function tolerance(a, b, ε)
+	ε = verify(istolerance, ε)
 	T = eltype(first(a))
 	na = maximum(L∞, a)
 	nb = maximum(L∞, b)
@@ -103,7 +104,7 @@ Encodes any degeneracy of the `triangle` using the constants from `Position`:
  - `interior` if at least two edges are shorter than ε,
  - `invalid` if the triangle is not degenerate."""
 function degeneracy(triangle, ε = zero(eltype(first(triangle))))
-	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
+	ε = verify(istolerance, ε)
 	(a1, a2, a3) = triangle
 	v12, v23, v31 = a2 - a1, a3 - a2, a1 - a3
 	d12, d23, d31 = L∞(v12), L∞(v23), L∞(v31)
@@ -333,7 +334,7 @@ Loosely inspired by
  https://hal.inria.fr/inria-00072100/document]."""
 function inter(a, b, ε = zero(eltype(eltype(a))))
 	a, b = float_triangles(a, b)
-	ε = tolerance(a, b, ε)
+	ε = tolerance(a, b, ε) # verifies `istolerance`
 	a1, a2, a3 = a
 	b1, b2, b3 = b
 	u1, u2, u3 = Constants.vertices # vertices of A
