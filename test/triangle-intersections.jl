@@ -272,6 +272,24 @@ include("triangles-oracle.jl")
 		@test eltype(first(TI.inter(u, u, ε))[1]) == Float32
 	end
 end
+@testset "Interval endpoints on a shallow crossing" begin
+       # On the x-axis A spans [-1/2, 1/2] and B spans [-3/8, 3/8].
+       # Their tilted edges pass close together away from this axis.
+       for T in (Float32, Float64)
+               ε, h = T(1/1024), T(1/256)
+               a = (SA{T}[-1, -1, 0], SA{T}[1, -1, 0], SA{T}[0, 1, 0])
+               b = (SA{T}[0, -1, -h], SA{T}[3/4, 1, h], SA{T}[-3/4, 1, h])
+               c = map(p -> SA{T}[1 + p[1], -p[2], -p[3]], b)
+               for (u, v, i) in ((a, b, 1), (b, a, 2))
+                       hit = TI.inter(u, v, ε)
+                       @test sort([p[1] for (p, _) in hit]) == T[-3/8, 3/8]
+                       @test all(x -> x[2][i] == TC.interior, hit)
+               end
+               # C starts at 5/8, leaving a gap of 128ε.
+               @test isempty(TI.inter(a, c, ε))
+               @test isempty(TI.inter(c, a, ε))
+       end
+end
 @testset "Overlapping edge tolerances" begin
 	# The centroid is within one unit of all three supporting lines.
 	# A segment, a polygon and a point can each meet the triangle there.
