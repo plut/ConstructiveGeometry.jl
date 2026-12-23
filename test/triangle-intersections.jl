@@ -296,3 +296,16 @@ end
 	@test @inferred TI.coplanar(a, b, .001)
 	@test length(TI.inter(a, b, .001)) == 4
 end
+using FixedPointNumbers: Fixed
+@testset "Fixed input, floating construction" begin
+       for T in (Fixed{Int64,10}, Fixed{Int64,16})
+               a = (T[0, 0, 0], T[3, 0, 0], T[0, 3, 0])
+               b = (T[1, 0, -1], T[1, 0, 1], T[1, 3, 0])
+               u, v = map(SVector{3,T}, a), map(SVector{3,T}, b)
+               @test TI.degeneracy(u) == TC.invalid
+               @test TI.coplanar(u, u)
+               cut = @inferred TI.inter(u, v)
+               @test eltype(first(cut)[1]) == Float64
+               @test sort(first.(cut)) == [SA[1., 0., 0.], SA[1., 2., 0.]]
+       end
+end

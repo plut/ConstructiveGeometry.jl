@@ -75,8 +75,6 @@ samepoint(a, b, ε) = sum(abs, a .- b) ≤ ε
 collinear2(a, b, c, ε) = abs(det2(a, b, c)) ≤ ε
 "are 3d points (a, b, c) collinear?"
 collinear3(a, b, c, ε) = sum(abs, wide_cross(a .- b, c .- b)) ≤ ε
-"is (abc) obtuse at b?"
-isobtuse(a, b, c) = wide_dot(a .- b, c .- b) ≤ 0
 "distance tolerance, at the scale of the coordinates"
 @inline function tolerance(a, b, ε)
 	T = eltype(first(a))
@@ -91,6 +89,7 @@ end
 	return !iszero(n) && all(p->abs(dot(n, p-b[1])) ≤ δ, a)
 end
 @inline function coplanar(a, b, ε = 0)
+	a, b = float_triangles(a, b)
 	δ = tolerance(a, b, ε)
 	return on_plane(a, b, δ) && on_plane(b, a, δ)
 end
@@ -113,7 +112,7 @@ function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
 		(d23 ≤ ε || d31 ≤ ε) && return Constants.interior 
 		return Constants.edge12 # a ≈ b
 	elseif d23 ≤ ε
-		(d23 ≤ ε) && return Constants.interior
+		(d31 ≤ ε) && return Constants.interior
 		return Constants.edge23
 	elseif d31 ≤ ε
 		return Constants.edge31
@@ -315,6 +314,13 @@ function inter_segment2_triangle2(seg, labels_seg, tri, labels_tri, ε)
 end
 
 #««1 Triangle intersections
+@inline float_triangles(a, b) =
+	convert_triangles(promote_type(eltype(first(a)), eltype(first(b))), a, b)
+@inline convert_triangles(::Type{T}, a, b) where{T<:AbstractFloat} =
+	svector_triangles(SVector{3,T}, a, b)
+@inline convert_triangles(::Type, a, b) =
+	svector_triangles(SVector{3,Float64}, a, b)
+@inline svector_triangles(P::Type{<:SVector{3}}, a, b) = map(P, a), map(P, b)
 """    inter(triangle1, triangle2, [ε = 0])
 Computes the intersection of two nondegenerate 3-dimensional triangles,
 as a `IntersectionData` structures. Tolerance ε is a distance.
@@ -326,6 +332,7 @@ Loosely inspired by
 [Devillers, Guigue, _Faster triangle-triangle intersection tests_;
  https://hal.inria.fr/inria-00072100/document]."""
 function inter(a, b, ε = zero(eltype(eltype(a))))
+	a, b = float_triangles(a, b)
 	ε = tolerance(a, b, ε)
 	a1, a2, a3 = a
 	b1, b2, b3 = b
