@@ -50,6 +50,9 @@ Complements are provided as a shortcut to simplify “subtractive”
 operations, *i.e.* chains of intersections and differences.
 See [Three-dimensional embeddings of two-dimensional objects](@ref embed).
 
+To show what changed between two versions of a solid, use
+`intersect(highlight(:red, old), highlight(:green, new))`.
+
 ### Rewriting rules
 
 The CSG tree as constructed by the user is subjected to immediate
