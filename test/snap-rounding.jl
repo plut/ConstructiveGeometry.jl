@@ -2,6 +2,16 @@ using Test, StaticArrays, FixedPointNumbers
 include(joinpath(@__DIR__, "..", "src", "SnapRounding.jl"))
 const SR = SnapRounding
 
+@testset "Powers of two as grid spacings" begin
+	Two = BasicGeometry.Two
+	@test Two^-16 isa BasicGeometry.PowerOfTwo
+	@test log2(Two^-16) == -16
+	@test Float32(Two^-16) === 1f0/65536
+		@test Float64(Two^-16) === 1/65536
+	@test Fixed{Int64,16}(Two^-16) == eps(Fixed{Int64,16})
+		@test SR.snap(.125, Two^-4) == 1
+end
+
 @testset "Snap and Unsnap Round-Trip (PowerOfTwo)" begin
     ε = SR.PowerOfTwo(Val(-4)) # 2ε = 2^-3 = 0.125
     @test SR.snap(0.0, ε) == 0

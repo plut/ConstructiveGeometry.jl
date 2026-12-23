@@ -5,7 +5,7 @@ module SnapRounding
 using StaticArrays
 using FixedPointNumbers
 using ..EquivalenceStructures
-using ..PlanarGeometry: det2, orient2, uniquesort!, wide_mul, PowerOfTwo
+using ..BasicGeometry: det2, orient2, uniquesort!, wide_mul, PowerOfTwo
 using ..SpatialSorting: Box, intersections
 
 # Elementary types and functions ««1

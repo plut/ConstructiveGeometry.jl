@@ -38,6 +38,7 @@ end
 struct PowerOfTwo{T} <: Real
 	log::T
 end
+const Two = PowerOfTwo(1)
 Base.log2(::PowerOfTwo{Val{N}}) where{N} = N
 Base.log2(ε::PowerOfTwo{<:Integer}) = ε.log
 (T::Type{<:Integer})(ε::PowerOfTwo) = one(T) << log2(ε)
@@ -61,6 +62,8 @@ Base.:*(a::PowerOfTwo, x::Fixed) = reinterpret(typeof(x), a * reinterpret(x))
 Base.:*(a::PowerOfTwo, x::AbstractFloat) = ldexp(x, log2(a))
 Base.:*(x::Union{Integer,Fixed,AbstractFloat}, a::PowerOfTwo) = a*x
 Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
+# needed because Julia evaluates negative literal powers through `inv`:
+Base.inv(a::PowerOfTwo) = PowerOfTwo(-log2(a))
 Base.isfinite(::PowerOfTwo) = true
 Base.ispow2(::PowerOfTwo) = true
 
