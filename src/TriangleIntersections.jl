@@ -95,14 +95,14 @@ end
 end
 
 #««1 Degeneracy test
-"""    degeneracy(triangle, ε, ε²)
+"""    degeneracy(triangle, ε)
 
 Encodes any degeneracy of the `triangle` using the constants from `Position`:
  - `vertexᵢ`, if the `i`-th vertex is less than ε from the opposite edge,
  - `edgeᵢ`, if the `i`-th edge is shorter than ε,
  - `interior` if at least two edges are shorter than ε,
  - `invalid` if the triangle is not degenerate."""
-function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
+function degeneracy(triangle, ε = zero(eltype(first(triangle))))
 	isfinite(ε) && ε ≥ 0 || throw(ArgumentError("invalid tolerance"))
 	(a1, a2, a3) = triangle
 	v12, v23, v31 = a2 - a1, a3 - a2, a1 - a3
@@ -117,15 +117,15 @@ function degeneracy(triangle, ε = 0, ε² = wide_mul(ε, ε))
 	elseif d31 ≤ ε
 		return Constants.edge31
 	end
-	n∞ = L∞(cross(v12, v23))
+	n∞ = L∞(wide_cross(v12, v23))
 	# Let (1,2) be the longest edge. If v3 is closer than ε (approx),
 	# then this is a flat triangle.
 	if d12 ≥ d23 && d12 ≥ d31 # d12 is max
-		n∞ ≤ ε * d12 && return Constants.vertex3
+		n∞ ≤ wide_mul(promote(ε, d12)...) && return Constants.vertex3
 	elseif d23 ≥ d31 # d23 ≥ d31 and (d31 > d12 or d23 > d12)
-		n∞ ≤ ε * d23 && return Constants.vertex1
+		n∞ ≤ wide_mul(promote(ε, d23)...) && return Constants.vertex1
 	else # d31 > d23 and (d31 > d12 or d23 > d12)
-		n∞ ≤ ε * d31 && return Constants.vertex2
+		n∞ ≤ wide_mul(promote(ε, d31)...) && return Constants.vertex2
 	end
 
 	return Constants.invalid # not degenerate

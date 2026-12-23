@@ -298,14 +298,21 @@ end
 end
 using FixedPointNumbers: Fixed
 @testset "Fixed input, floating construction" begin
-       for T in (Fixed{Int64,10}, Fixed{Int64,16})
-               a = (T[0, 0, 0], T[3, 0, 0], T[0, 3, 0])
-               b = (T[1, 0, -1], T[1, 0, 1], T[1, 3, 0])
-               u, v = map(SVector{3,T}, a), map(SVector{3,T}, b)
-               @test TI.degeneracy(u) == TC.invalid
-               @test TI.coplanar(u, u)
-               cut = @inferred TI.inter(u, v)
-               @test eltype(first(cut)[1]) == Float64
-               @test sort(first.(cut)) == [SA[1., 0., 0.], SA[1., 2., 0.]]
-       end
+	 for T in (Fixed{Int64,10}, Fixed{Int64,16})
+		a = (T[0, 0, 0], T[3, 0, 0], T[0, 3, 0])
+		b = (T[1, 0, -1], T[1, 0, 1], T[1, 3, 0])
+		u, v = map(SVector{3,T}, a), map(SVector{3,T}, b)
+		@test TI.degeneracy(u) == TC.invalid
+		# The area in this case is 1/4 grid step^2. Rounding the
+		# comparison threshold to the input grid would make it zero.
+		ε = eps(T)
+		short = (zero(first(u)), SVector{3,T}(1/4, 0, 0),
+			SVector{3,T}(1/8, ε, 0))
+		@test TI.degeneracy(short) == TC.invalid
+		@test TI.degeneracy(short, ε) == TC.vertex3
+		@test TI.coplanar(u, u)
+		cut = @inferred TI.inter(u, v)
+		@test eltype(first(cut)[1]) == Float64
+		@test sort(first.(cut)) == [SA[1., 0., 0.], SA[1., 2., 0.]]
+	 end
 end
