@@ -1,5 +1,6 @@
+ + utiliser ArrayVec dans TriangleIntersections
 # Optimization
- - pré-allouer la pile sur la pile pour les intersections d'arbres
+ * pré-allouer la pile sur la pile pour les intersections d'arbres
 # 1d paths
  * Composed operators!
  * concrete subtypes include segments, circular arcs, splines, loop closing

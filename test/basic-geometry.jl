@@ -121,6 +121,6 @@ end
     # Bounds & capacity errors
     @test_throws BoundsError v2[4]
     @test_throws BoundsError pop!(empty!(v2))
-    @test_throws ArgumentError ArrayVec{3}(1:4)
-    @test_throws ArgumentError resize!(v2, 7)
+    @test_throws BoundsError ArrayVec{3}(1:4)
+    @test_throws BoundsError resize!(v2, 7)
 end

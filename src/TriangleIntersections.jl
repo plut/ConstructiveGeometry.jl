@@ -1,4 +1,4 @@
-isdefined(@__MODULE__, :PlanarGeometry) || include("PlanarGeometry.jl")
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 # keeping from new version:
 # 1. handling degenerates triangles,
@@ -11,7 +11,8 @@ The triangles vertices may be of any type supporting indexation,
 `cross`, and `dot`, and interaction with the `Projector` type."""
 module TriangleIntersections
 using LinearAlgebra
-using ..PlanarGeometry: det2, orient2, wide_cross, wide_dot, wide_div, wide_mul
+using ..BasicGeometry: det2, orient2, wide_cross, wide_dot, wide_div, wide_mul,
+	ArrayVec
 using ..Projectors
 using StaticArrays
 
@@ -139,55 +140,12 @@ using the enums from `TriangleIntersection.Constants`.
 
 `P` is the point type, `N` the maximum number of entries.
 """
-mutable struct IntersectionData{N,P} <: AbstractVector{Tuple{P,NTuple{2,Position}}}
-	# maximum of `N` points; constant memory-size:
-	npoints::Int
-	points::MVector{N,P}
-	label::MVector{N,NTuple{2,Position}}
-	IntersectionData{N,P}(::UndefInitializer, npoints::Integer) where{N,P} =
-		new{N,P}(npoints, MVector{N,P}(undef), MVector{N,NTuple{2,Position}}(undef))
-	IntersectionData{N,P}(points::AbstractVector,
-		label::AbstractVector) where{N,P} = new{N,P}(length(points), points, label)
-end
-IntersectionData{N,P}(points::AbstractVector,
-	label::AbstractVector) where{N,P} =
-	IntersectionData{N,P}(length(points), points, label)
-IntersectionData{N,P}() where{N,P} = IntersectionData{N,P}(undef, 0)
-function IntersectionData{N,P}(n::Integer, points, types) where{N,P}
-	r = IntersectionData{N,P}(undef, n)
-	for i in 1:n
-		r.points[i] = points[i]
-		r.label[i] = types[i]
-	end
-	return r
-end
-IntersectionData{N,P}(pt::Pair...) where{N,P} =
-	IntersectionData{N,P}(length(pt), first.(pt), last.(pt))
-allocsize(::Type{<:IntersectionData{N}}) where{N} = N
-allocsize(d::IntersectionData) = allocsize(typeof(d))
-Base.size(d::IntersectionData) = (d.npoints,)
-Base.@propagate_inbounds function Base.getindex(d::IntersectionData, i::Int) 
-	@boundscheck checkbounds(d, i)
-	@inbounds return (d.points[i], d.label[i])
-end
-@inline function Base.push!(d::IntersectionData, (point, labels))
-	@boundscheck d.npoints < allocsize(d) || throw(BoundsError(d, d.npoints + 1))
-	@inbounds begin
-		n = d.npoints+1
-		d.points[n] = point
-		d.label[n] = labels
-		d.npoints = n
-	end
-	return d
-end
-@inline Base.empty!(d::IntersectionData) = (d.npoints = 0; d)
-function swap!(d::IntersectionData)
-	for i in eachindex(d)
-		a, b = d.label[i]
-		d.label[i] = (b, a)
-	end
-	return d
-end
+const IntersectionData{N,P} = ArrayVec{N,Pair{P,NTuple{2,Position}}}
+pointtype(::IntersectionData{N,P}) where{N,P} = P
+
+@inline IntersectionData{N,P}(head::Pair, tail::Pair...) where{N,P} =
+	IntersectionData{N,P}((head, tail...))
+@inline swap(v::IntersectionData) = map(v) do (pt, (a, b)); pt => (b, a) end
 
 #««1 Macros
 """    @match_signs (z1, z2, z3) [(a1, a2, a3)...] [tol=ε] begin
@@ -410,10 +368,10 @@ function inter_transverse(a, labels_a, dist_a, b, labels_b, ε)
 	return @match_signs((db1, db2, db3), (b1, b2, b3), (v1, v2, v3), tol = δ,
 	begin
 		"+++" => IntersectionData{6, typeof(a1)}()
-		"0--" => swap!(inter_touch(b1, v1, a, labels_a, normalA, ε))
-		"0+-" => swap!(inter_arrow((b1, b2, b3), (v1, v2, v3), (db1, db2, db3),
+		"0--" => swap(inter_touch(b1, v1, a, labels_a, normalA, ε))
+		"0+-" => swap(inter_arrow((b1, b2, b3), (v1, v2, v3), (db1, db2, db3),
 										a, labels_a, normalA, ε))
-		"+00" => swap!(inter_border((b2, b3), (v2, v3), a, labels_a, normalA, ε))
+		"+00" => swap(inter_border((b2, b3), (v2, v3), a, labels_a, normalA, ε))
 		"+--" => begin
 			# here we already know that `a₁` must be alone on the + side of B.
 			# flipping the B triangle would change the signs of the aᵢ! forbidden.
@@ -538,17 +496,14 @@ function inter_touch(a1, u1, (b1, b2, b3), labels_b, normalB, ε)
 	end
 	return X(a1 => (u1, Constants.interior))
 end
-function lift(proj, it::IntersectionData)
-	P = typeof(inv(proj)(zero(eltype(it.points))))
-	X = IntersectionData{6, P}
-	n = it.npoints
-
-	out = X(undef, n)
-	@inbounds for i in 1:n
-		out.points[i] = inv(proj)(it.points[i])
-		out.label[i] = it.label[i]
-	end
-	return out
+@inline function lift(proj, it::IntersectionData)
+	# we can't just `map` since we extend from IntersectionData{2}
+	# to IntersectionData{6}:
+#  	return map(((p, label),)->(section(p) => label), it)
+	section = inv(proj)
+	P = typeof(section(zero(pointtype(it))))
+	X = IntersectionData{6,P}
+	return append!(X(), (section(p) => label for (p, label) in it))
 end
 """    inter_arrow(a, labels_a, dist_a, b, normalB, ε)
 

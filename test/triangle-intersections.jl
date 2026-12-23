@@ -6,7 +6,7 @@ using LinearAlgebra
 # Adjust include path if needed:
 # include("TriangleIntersections.jl")
 using .TriangleIntersections
-using .TriangleIntersections: inter, swap!
+using .TriangleIntersections: inter, swap
 const C = TriangleIntersections.Constants
 
 const V3 = SVector{3, Float64}
@@ -15,7 +15,7 @@ const V3 = SVector{3, Float64}
 points (up to cyclic/reverse ordering) with swapped `(posA, posB)` labels."""
 function check_symmetry(A, B, ε = 1e-10)
 	ab = inter(A, B, ε)
-	ba = swap!(inter(B, A, ε))
+	ba = swap(inter(B, A, ε))
 	@test length(ab) == length(ba)
 	for (pt, lab) in ab
 		@test any(isapprox(pt, pt2; atol = 1e-9) && lab == lab2 for (pt2, lab2) in ba)
@@ -89,7 +89,7 @@ end
 		A_arrow_cut = (V3(0.2, 0.2, 0.0), V3(2.6, 0.2, 1.0), V3(2.6, 0.2, -1.0))
 		res_cut = check_symmetry(A_arrow_cut, B)
 		@test length(res_cut) == 2
-		@test res_cut[1] == (V3(0.2, 0.2, 0.0), (C.vertex1, C.interior))
+		@test res_cut[1] == (V3(0.2, 0.2, 0.0) => (C.vertex1, C.interior))
 		@test res_cut[2][1] ≈ V3(1.8, 0.2, 0.0)
 		@test res_cut[2][2] == (C.interior, C.edge23)
 	end
@@ -99,8 +99,8 @@ end
 		A_border = (V3(1.0, -1.0, 1.0), V3(0.5, 0.0, 0.0), V3(1.5, 0.0, 0.0))
 		res = check_symmetry(A_border, B)
 		@test length(res) == 2
-		@test res[1] == (V3(0.5, 0.0, 0.0), (C.vertex2, C.edge12))
-		@test res[2] == (V3(1.5, 0.0, 0.0), (C.vertex3, C.edge12))
+		@test res[1] == (V3(0.5, 0.0, 0.0) => (C.vertex2, C.edge12))
+		@test res[2] == (V3(1.5, 0.0, 0.0) => (C.vertex3, C.edge12))
 
 		# Edge (a2, a3) partially overlaps edge12 of B: [(-0.5, 0, 0), (1.0, 0, 0)]
 		A_partial = (V3(0.0, -1.0, -1.0), V3(-0.5, 0.0, 0.0), V3(1.0, 0.0, 0.0))
@@ -134,7 +134,6 @@ end
 		B_tilted = (V3(0.5, 0.0, 1.0), V3(0.5, 0.0, -1.0), V3(0.5, 2.0, -1.0))
 		A_horiz = (V3(0.0, 0.5, 0.0), V3(1.0, 0.5, 0.0), V3(0.5, 1.5, 0.0))
 		res_tb = check_symmetry(A_horiz, B_tilted)
-		println("res_tb = $res_tb")
 		@test length(res_tb) == 2
 		@test any(isapprox(pt, V3(.5, .5, 0), ; atol=1e-9) &&
 			l == (C.edge12, C.interior) for (pt, l) in res_tb)
@@ -248,7 +247,7 @@ end
 	a = (SA[-2., -1., 0.], SA[2., -1., 0.], SA[0., 2., 0.])
 	b = map(-, a)
 	r = TI.inter(a, b)
-	@test length(r) == TI.allocsize(r) == 6
+	@test length(r) == BasicGeometry.capacity(r) == 6
 	@test all(x -> all(TI.isedge, last(x)), r)
 	@test_throws BoundsError r[7]
 	@test_throws BoundsError push!(r, r[1])

@@ -58,21 +58,19 @@ Base.@propagate_inbounds Base.getindex(v::ArrayVec, i::Int) =
 	(@boundscheck checkbounds(v, i); v.data[i])
 Base.@propagate_inbounds Base.setindex!(v::ArrayVec, x, i::Int) =
 	(@boundscheck checkbounds(v, i); v.data[i] = x)
-@inline function Base.push!(v::ArrayVec, x)
-	v.len ≥ capacity(v) &&
-		_throw_argerror("Capacity (", capacity(v), ") exceeded")
+Base.@propagate_inbounds function Base.push!(v::ArrayVec, x)
+	@boundscheck v.len ≥ capacity(v) && throw(BoundsError(v, v.len+1))
 	v.len+= 1
 	@inbounds v.data[v.len] = x
 	return v
 end
-@inline function Base.resize!(v::ArrayVec, n::Integer)
-	n ∉ 0:capacity(v)  &&
-		_throw_argerror("ArrayVec{", capacity(v), "}: cannot resize to ", n)
+Base.@propagate_inbounds function Base.resize!(v::ArrayVec, n::Integer)
+	@boundscheck n ∉ 0:capacity(v)  && throw(BoundsError(v, n))
 	v.len = n
 	return v
 end
 Base.empty!(v::ArrayVec) = (v.len = 0; v)
-Base.pop!(v::ArrayVec) =
+Base.@propagate_inbounds Base.pop!(v::ArrayVec) =
 	(@boundscheck checkbounds(v, 1); v.len-= 1; return v.data[v.len+1])
 
 # handle `copy`, etc.
@@ -80,6 +78,14 @@ Base.pop!(v::ArrayVec) =
 	resize!(ArrayVec{N,S}(), dims[1])
 @inline Base.copy(v::ArrayVec{N,T}) where{N,T} =
 	ArrayVec{N,T}(v.len, copy(v.data))
+@inline function Base.map(f, v::ArrayVec{N}) where{N}
+	T = Base.promote_op(f, eltype(v))
+	out = ArrayVec{N,T}()
+	@inbounds for i in eachindex(v)
+		push!(out, f(v[i]))
+	end
+	return out
+end
 
 #««2 `FiniteVector`: wrapper with guaranteed `isfinite` and length
 struct NonFiniteVector{V} <: Exception
