@@ -88,12 +88,12 @@ Base.@propagate_inbounds Base.pop!(v::ArrayVec) =
 end
 
 #««2 `FiniteVector`: wrapper with guaranteed `isfinite` and length
-struct NonFiniteVector{V} <: Exception
-	vec::V
+struct NonFiniteNumber{V} <: Exception
+	value::V
 end
-Base.showerror(io::IO, e::NonFiniteVector) =
-	print(io, "NonFiniteVector: vector must be finite, got $(e.vec)")
-@noinline _throw_nonfinite(v) = throw(NonFiniteVector(v))
+Base.showerror(io::IO, e::NonFiniteNumber) =
+	print(io, "NonFiniteNumber: number must be finite, got $(e.value)")
+@noinline _throw_nonfinite(v) = throw(NonFiniteNumber(v))
 @noinline _throw_wrongdim(n, v) = throw(DimensionMismatch("Incompatible vector dimension: expected $n, got $v"))
 
 """    FiniteVector{N,T}
