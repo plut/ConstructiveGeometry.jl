@@ -135,7 +135,13 @@ end
     fres_near = SR.snapround(fpts_near, [(1, 2), (1, 3)], ε_coarse)
     @test fres_near.pointmap[1] == fres_near.pointmap[2]
     @test length(fres_near.points) == 3
-    @test length(fres_near.edges) == 2
+    # The last vertex snaps up to y = 0.5 + 2δ. The lower edge of its
+    # cell is at y = 0.5 + δ, reached by the line y = x/4 at x = 2 + 4δ.
+    @test length(fres_near.edges) == 1
+    fpts_near[4] = SVector(F(2) + 4δ, F(.5) + δ)
+    hit = SR.snapround(fpts_near, [(1, 2), (1, 3)], ε_coarse)
+    @test length(hit.edges) == 2
+
 
     # --- 4. Large 100 m scale (~10^8 LSBs in Fixed{Int32, 10}) overflow check ---
     # 100 units * 1024 ≈ 102,400 (or 100,000 units ≈ 1.024e8 LSBs)

@@ -5,7 +5,8 @@ module SnapRounding
 using StaticArrays
 using FixedPointNumbers
 using ..EquivalenceStructures
-using ..BasicGeometry: det2, orient2, uniquesort!, wide_mul, PowerOfTwo
+using ..BasicGeometry: det2, orient2, uniquesort!, wide_mul, wide_det2,
+	PowerOfTwo
 using ..SpatialSorting: Box, intersections
 
 # Elementary types and functions ««1
@@ -27,7 +28,7 @@ end
 @inline snap(x::Fixed{<:Integer,N}, ε::PowerOfTwo) where{N} =
 	snap(reinterpret(x), ε << Val(N))
 @inline snap(x::AbstractFloat, ε::PowerOfTwo) =
-	round(Base.inttype(typeof(x)), ldexp(x, -log2(ε)-1))
+	round(Base.inttype(typeof(x)), ldexp(x, -log2(ε)-1), RoundNearestTiesUp)
 
 """    unsnap(T, m, ε)
 Equivalent to `oftype(T, 2m ε)`."""
@@ -71,6 +72,17 @@ struct Segment{P,Q}
 end
 
 # Integer-coordinate geometry: point and segment snapping ««1
+"does the line hit the pixel? as a boolean."
+@inline function line_hits_pixel(v, d, ε)
+	# third separating axis between line and pixel: orthogonal to the line.
+	x, y = wide_mul(ε, v[1]), wide_mul(ε, v[2])
+	# L is the line with direction v and equation det2(v, z) == d.
+	# On the pixel [-ε,ε[ × [-ε, ε[, the extrema of det2(v, z) are ±ε‖v‖₁.
+	abs(d) < abs(x) + abs(y) && return true
+	# the lower-left corner also belongs to the cell:
+	return d == x - y
+end
+
 
 "does segment hit the box? as a boolean."
 function intersects(segment::Segment, pixel::Pixel)
@@ -93,7 +105,7 @@ function intersects(segment::Segment, pixel::Pixel)
 	# third normal is the normal to the segment itself,
 	# i.e. are all four corners of the square on the same side?
 	v = right - left
-	d = det2(left, right)
+	d = wide_det2(left, right)
 	r = wide_mul(ε, v[1] + abs(v[2]))
 	area = abs(d)
 	area < r && return true # signed distance from (0,0) to line
@@ -106,30 +118,33 @@ Given two integer-coordinate segments, return either
 the coordinates of the integer pixel where they properly intersect,
 or `nothing`."""
 function snapintersect((a, b), (c, d))
-	abc = orient2(a, b, c)
-	abd = orient2(a, b, d)
+	# working on integer coordinates; we use `det2` instead of `orient2`.
+	abc = wide_det2(a, b, c)
+	abd = wide_det2(a, b, d)
 	# if c, d are on the same side of ab, then no segment intersection:
 	abc ≥ 0 && abd ≥ 0 && return nothing
 	abc ≤ 0 && abd ≤ 0 && return nothing
 	den = abd - abc
-	cda = orient2(c, d, a)
-	cdb = cda - den # == orient2(c, d, a)
+	cda = wide_det2(c, d, a)
+	cdb = cda - den # == orient2(c, d, b)
 	cda ≥ 0 && cdb ≥ 0 && return nothing
 	cda ≤ 0 && cdb ≤ 0 && return nothing
 
-	# compute the intersection point: P = a + cda/(cda-cdb) (b-a)
-	# = (a*cdb + b*cda)/(cda-cdb)
+	# compute the intersection point:
+	# P = a + cda/(cda-cdb) (b-a) = (a*cdb + b*cda)/(cda-cdb);
+	# rounding halves up.
 	num, den = den > 0 ? (cda, den) : (-cda, -den)
 	ab = (widen(b[1]) - widen(a[1]), widen(b[2]) - widen(a[2]))
 	cd = (widen(d[1]) - widen(c[1]), widen(d[2]) - widen(c[2]))
-	# for usual sizes (up to 2^20 base units; 1m in real size),
-	# we can manage without widening.
-	# A bit-trick for checking |x| < 2^20 is:
-	# (x + 2²⁰) ∈ [0, 2²¹[, i.e. has its high bits unset;
-	# this is stable under bitwise or, thus avoiding arithmetic:
-	offset = 1<<20
-	if typeof(den) == Int64 &&
-		unsigned((ab[1]+offset)|(ab[2]+offset)|(cd[1]+offset)|(cd[2]+offset)) < 2offset
+	# for usual sizes, we can manage without widening.
+	# Namely, if num < den ≤ 2^(2k+1), then the rounded numerator
+	# 2*num*ab + den fits in 3k+1 signed bits;
+	# this gives k = 20 for Int64, k = 41 for Int128.
+	offset = one(den) << ((8sizeof(den) - 4) ÷ 3)
+	# A bit-trick for checking |x| < 2^B is:
+	# (x + 2^B) ∈ [0, 2^(B+1)[, i.e. has its high bits unset;
+	# this is stable under bitwise `or`, thus avoiding arithmetic:
+	if unsigned((ab[1] + offset)|(ab[2]+offset)|(cd[1]+offset)|(cd[2]+offset)) < 2offset
 		return a .+ oftype.(a, fld.((2 * num) .* ab .+ den, 2 * den))
 	else
 		W = widen(typeof(den))
@@ -138,17 +153,14 @@ function snapintersect((a, b), (c, d))
 	end
 end
 
-"""    split_edge!(tree, points, u, v, ε, found_buf, todo_buf, hits_buf)
-Finds all hot pixels in `tree` whose (half-open) pixel box intersects 
-"""
 # Operating on sets of points and segments ««1
-Base.@propagate_inbounds function edge_bbox(vertices, (i, j),
-		ε = zero(eltype(eltype(vertices))))
+# Working in integer coordinates, we don't need ε
+Base.@propagate_inbounds function edge_bbox(vertices, (i, j))
 	u, v = vertices[i], vertices[j]
-	Box(min.(u, v), max.(u, v) .+ ε)
+	Box(min.(u, v), max.(u, v))
 end
-Base.@propagate_inbounds edge_bboxes(vertices, edges, ε...) =
-	(edge_bbox(vertices, e, ε...) for  e in edges)
+Base.@propagate_inbounds edge_bboxes(vertices, edges) =
+	(edge_bbox(vertices, e) for  e in edges)
 
 # Snap rounding algorithm ««1
 """    hotpixels([J = Int32,] vertices, edges; stack)
@@ -156,8 +168,9 @@ Taking as inputs integer-coordinate snapped vertices,
 finds all integer pixels hit by either a vertex, or an edge intersection.
 Returns:
  - `pixels`: uniquesorted list of hot pixels;
- - `pointmap`: maps input vertex to pixel index;
- - `tree`: the `BoxTree` built on the edges.
+ - `pointmap`: maps input vertex to pixel index.
+Optional:
+ - `stack`: an allocated `Vector{NTuple{2,Int}}` buffer.
 """
 @inline hotpixels(vertices, edges; kw...) =
 	hotpixels(Int32, vertices, edges; kw...)
@@ -189,26 +202,47 @@ tracechains(vertices, edges, pixels; kw...) =
 	tracechains(Int32, vertices, edges, pixels; kw...)
 @inline function tracechains(J::Type{<:Integer}, vertices, edges, pixels;
 		stack = NTuple{2,Int}[])
-	ε = one(eltype(eltype(pixels)))
-	segboxes = edge_bboxes(vertices, edges, ε)
-	pixboxes = (Box(p, p .+ ε) for p in pixels)
+	# We work in integer coordinates! This removes the needs for ε > 0.
+	segboxes = edge_bboxes(vertices, edges)
+	pixboxes = (Box(p, p) for p in pixels)
 	chains = [sizehint!(J[], 2) for _ in edges]
 	@inbounds for (i, j) in intersections(J, segboxes, pixboxes; pos2=min, stack)
-			a, b = edges[i]
-			seg = Segment(vertices[a], vertices[b])
-			intersects(seg, Pixel(pixels[j], ε)) && push!(chains[i], J(j))
+		a, b = edges[i]
+		u, v, p = vertices[a], vertices[b], pixels[j]
+		# Separating axis theorem: both convex bodies (line, pixel) intersect
+		# iff, for each normal direction to one of their faces, the
+		# projections intersect.
+		# Of the three possible separating axes, two were already tested by
+		# the tree. We test the third one only:
+		#
+		# Our box here has coordinates ±½. Using 2d instead makes these
+		# coordinates integers, allowing the use of integer arithmetic.
+		d = wide_det2(p, u, v)
+		line_hits_pixel(v - u, d + d, one(eltype(p))) && push!(chains[i], J(j))
 	end
 	@inbounds for ((a, _), chain) in zip(edges, chains)
 		length(chain) ≤ 1 && continue # should not happen; may we @assert ?
 		v = vertices[a]
-		# sort by L∞ distance from the starting point
-		sort!(chain; by= let v=v; i->maximum(abs.(pixels[i] .- v)) end)
+		# On both projections, distance from the origin increases along the chain:
+		sort!(chain; by = i -> Tuple(abs.(pixels[i] .- v)))
 	end
 	return chains
 end
 
+"""    snapchains(J, vertices, edges)
+One pass of snap rounding on the integer lattice.
+Routes each input edge through the centres of all crossed hot pixels.
+k
+This is the hot pixel construction from [Hobby 1999]((https://doi.org/10.1016/S0925-7721(99)00021-8)."""
+function snapchains(::Type{J}, vertices, edges;
+		stack = sizehint!(NTuple{2,Int}[], 64)) where{J<:Integer}
+	(; pixels, pointmap) = hotpixels(J, vertices, edges; stack)
+	chains = tracechains(J, vertices, edges, pixels; stack)
+	return (; points = pixels, pointmap, chains)
+end
 """    snapround([type = Int32,] vertices, edges, ε)
-Snap rounding. Given a (messy) segment graph `(vertices, edges)`,
+Snap rounding, with indices of the given type.
+Given a (messy) segment graph `(vertices, edges)`,
 `vertices` being geometric and `edges` being combinatorial,
 returns `(newvertices, newedges, point_map, chains)`,
 where
@@ -216,48 +250,25 @@ where
  - `point_map` maps old vertices indices to new point indices,
  - `chains[i]` is the list of `newvertices` indices met along `edges[i]`,
    in order.
+
 """
 snapround(vertices, edges, ε; kw...) =
 	snapround(Int32, vertices, edges, ε; kw...)
 function snapround(::Type{J}, vertices, edges, ε) where{J<:Integer}
 	Base.require_one_based_indexing(vertices, edges)
 	T = promote_type(eltype(eltype(vertices)), typeof(ε))
-	stack = sizehint!(NTuple{2,Int}[], 64)
 	snapped = [snappoint(v, ε) for v in vertices]
-	(; pixels, pointmap) = hotpixels(J, snapped, edges; stack)
-	chains = tracechains(J, snapped, edges, pixels; stack)
+	(; points, pointmap, chains) = snapchains(J, snapped, edges)
 	out_edges = sizehint!(NTuple{2,J}[], length(edges))
 	@inbounds for chain in chains, k in 2:length(chain)
 		p, q = chain[k-1], chain[k]
 		p ≠ q && push!(out_edges, minmax(p, q))
 	end
 	return (;
-		points = [unsnappoint(eltype(vertices), T, p, ε) for p in pixels],
+		points = [unsnappoint(eltype(vertices), T, p, ε) for p in points],
 		edges = uniquesort!(out_edges),
 		pointmap, chains)
 end
-
-"""    snap_round!(points, segments, ε)
-
-Simplifies the 2d straight-line graph given by the geometric `points`
-and the combinatorial `segments`.
-Updates `points`, `segments` to the new configuration.
-In addition, returns `(point_map, chains)`;
-`point_map` maps old point index to new point index,
-while `segment_map[i]` is the list of new point indices along old segment `i`.
-
-Uses Halperin-Packer's Iterated Snap Rounding algorithm on a L∞-grid
-of spacing `2ε`.
-"""
-function snap_round!(points, segments, ε = default_eps(eltype(eltype(points))))
-	Base.require_one_based_indexing(points, segments)
-	P = eltype(points)                          # point type
-	T = promote_type(eltype(points), typeof(ε)) # coord type
-	J = typeof(first(first(segments)))          # index type
-	εT = T(ε)
-	isempty(segments) && return J[], Vector{J}[]
-end
-
 #»»1
 
 end # module SnapRounding

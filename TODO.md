@@ -1,4 +1,5 @@
  + utiliser ArrayVec dans TriangleIntersections
+ - regrouper la vérification, l'élargissement en sous-modules, ArrayVec
 # Optimization
  * pré-allouer la pile sur la pile pour les intersections d'arbres
 # 1d paths

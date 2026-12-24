@@ -1,35 +1,35 @@
 using Test, LinearAlgebra, StaticArrays, FixedPointNumbers
 
 isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
-@testset "FiniteVector & FiniteVectorArray" begin
-	G = BasicGeometry
-	v = G.FiniteVector{3, Float64}((1, 2, 3))
-	@test v isa G.FiniteSVector{3, Float64}
-	@test v == SA[1.0, 2.0, 3.0]
-	@test_throws G.PredicateError G.FiniteVector{2}((NaN, 1.0))
-	@test_throws G.PredicateError G.FiniteVector{2}((Inf, 0.0))
-	@test_throws DimensionMismatch G.FiniteVector{3}([1.0, 2.0])
-
-	# Idempotent & narrowing conversions
-	@test G.FiniteVector(v) === v
-	@test G.FiniteVector{3}(v) === v
-	@test_throws G.PredicateError G.FiniteVector{2, Float32}(G.FiniteVector{2, Float64}((1e300, 0.0)))
-
-	# Canonicalize, min, max
-	vc = G.canonicalize(G.FiniteVector{2, Float64}((-0.0, 0.0)))
-	@test !signbit(vc[1]) && !signbit(vc[2])
-	a = G.FiniteVector{3, Float64}((1.0, 5.0, 2.0))
-	b = G.FiniteVector{3, Float64}((3.0, 2.0, 4.0))
-	@test min(a, b) === G.FiniteVector{3, Float64}((1.0, 2.0, 2.0))
-	@test max(a, b) === G.FiniteVector{3, Float64}((3.0, 5.0, 4.0))
-
-	# FiniteVectorArray zero-copy reinterpret & validation
-	raw = [SA[1.0, 2.0], SA[3.0, 4.0]]
-	fva = G.FiniteVectorArray{2}(raw)
-	@test length(fva) == 2
-	@test fva[1] == SA[1.0, 2.0]
-	@test_throws G.PredicateError G.FiniteVectorArray{2}([SA[1.0, Inf]])
-end
+#  @testset "FiniteVector & FiniteVectorArray" begin
+#  	G = BasicGeometry
+#  	v = G.FiniteVector{3, Float64}((1, 2, 3))
+#  	@test v isa G.FiniteSVector{3, Float64}
+#  	@test v == SA[1.0, 2.0, 3.0]
+#  	@test_throws G.PredicateError G.FiniteVector{2}((NaN, 1.0))
+#  	@test_throws G.PredicateError G.FiniteVector{2}((Inf, 0.0))
+#  	@test_throws DimensionMismatch G.FiniteVector{3}([1.0, 2.0])
+#  
+#  	# Idempotent & narrowing conversions
+#  	@test G.FiniteVector(v) === v
+#  	@test G.FiniteVector{3}(v) === v
+#  	@test_throws G.PredicateError G.FiniteVector{2, Float32}(G.FiniteVector{2, Float64}((1e300, 0.0)))
+#  
+#  	# Canonicalize, min, max
+#  	vc = G.canonicalize(G.FiniteVector{2, Float64}((-0.0, 0.0)))
+#  	@test !signbit(vc[1]) && !signbit(vc[2])
+#  	a = G.FiniteVector{3, Float64}((1.0, 5.0, 2.0))
+#  	b = G.FiniteVector{3, Float64}((3.0, 2.0, 4.0))
+#  	@test min(a, b) === G.FiniteVector{3, Float64}((1.0, 2.0, 2.0))
+#  	@test max(a, b) === G.FiniteVector{3, Float64}((3.0, 5.0, 4.0))
+#  
+#  	# FiniteVectorArray zero-copy reinterpret & validation
+#  	raw = [SA[1.0, 2.0], SA[3.0, 4.0]]
+#  	fva = G.FiniteVectorArray{2}(raw)
+#  	@test length(fva) == 2
+#  	@test fva[1] == SA[1.0, 2.0]
+#  	@test_throws G.PredicateError G.FiniteVectorArray{2}([SA[1.0, Inf]])
+#  end
 @testset "PowerOfTwo & wide arithmetic" begin
 	G = BasicGeometry
 	p = G.PowerOfTwo(3)
@@ -83,9 +83,9 @@ end
 	@test G.min_axis(SA[3.0, 0.2, 5.0]) == 2
 	@test_throws ArgumentError G.max_axis(SA[0.0, 0.0, 0.0])
 
-	v = G.FiniteVector{3, Float64}((10.0, 20.0, 30.0))
-	@test G.project2d(3, v) === G.FiniteVector{2, Float64}((10.0, 20.0))
-	@test G.project2d(-3, v) === G.FiniteVector{2, Float64}((20.0, 10.0))
+	v = SVector{3, Float64}((10.0, 20.0, 30.0))
+	@test G.project2d(3, v) === SVector{2,Float64}((10.0, 20.0))
+	@test G.project2d(-3, v) === SVector{2,Float64}((20.0, 10.0))
 end
 @testset "ArrayVec" begin
 	using .BasicGeometry: ArrayVec, capacity

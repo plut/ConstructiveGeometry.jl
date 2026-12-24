@@ -12,7 +12,7 @@ Useful functions:
 """
 module Shapes
 using ..BasicGeometry: orient2, norm², point_in_segment,
-	FiniteVector, FiniteVectorArray, twice_signed_area
+	twice_signed_area
 using ..SpatialSorting
 using ..ConvexHull: convex_hull_list
 using ..Triangulation

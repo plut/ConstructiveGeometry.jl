@@ -6,7 +6,7 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 	T = Triangulation
 	p = [SA[8., 1., 2.], SA[8., 3., 2.], SA[8., 3., 4.],
 		SA[8., 1., 4.], SA[8., 2., 3.], SA[8., 2., 2.]]
-	@test abs(first(G.plane_normal(p))) ≈ 1
+	@test abs(first(G.unwrap(G.plane_normal(p)))) ≈ 1
 	labels = Int32[12, 21, 33, 41, 52, 65]
 	for s in (-1, 1)
 		tris = T.triangulate_convex_face(p; direction = s)

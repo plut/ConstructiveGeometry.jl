@@ -5,8 +5,8 @@ module Triangulation
 using LinearAlgebra
 using ..EquivalenceStructures
 using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
-	FiniteVector, FiniteVectorArray, canonicalize,
-	segments_intersect, point_in_segment, twice_signed_area
+	canonicalize, segments_intersect, point_in_segment, twice_signed_area,
+	_throw_argerror, Verified, verify, all_are, isfinitept2, isfinitept3
 using ..SpatialSorting: SpatialSorting, Box
 
 using StaticArrays
@@ -17,17 +17,16 @@ using Triangulate: Triangulate
 Checks that `loop` is a simple loop of 2d points, or throws an `ArgumentError`.
 """
 function check_loop(loop)
-	points = FiniteVectorArray{2}(loop)
+	points = verify(all_are(isfinitept2), loop)
 	n = length(points)
 	# this check is made useless by the next one:
-	n < 3 && throw(ArgumentError("a polygon needs at least three vertices"))
+	n < 3 && _throw_argerror("a polygon needs at least three vertices")
 	all(p->iszero(orient2(points[1], points[2], p)), @view(points[3:end])) &&
-		throw(ArgumentError("collinear polygon"))
+		_throw_argerror("collinear polygon")
 	b, c = @inbounds points[end], points[end-1]
 	for a in points
-		a == b && throw(ArgumentError("zero-length edge"))
-		point_in_segment(a, b, c; inside=false) &&
-			throw(ArgumentError("polygon cusp"))
+		a == b && _throw_argerror("zero-length edge")
+		point_in_segment(a, b, c; inside=false) && _throw_argerror("polygon cusp")
 		b, c = a, b
 	end
 	if length(points) <= 16
@@ -36,7 +35,7 @@ function check_loop(loop)
 		_check_loop_large(points)
 	end
 end
-function _check_loop_small(pts::FiniteVectorArray{2})
+function _check_loop_small(pts)
 	n = length(pts)
 	@inbounds begin
 		p1, pn = pts[1], pts[n]
@@ -44,21 +43,22 @@ function _check_loop_small(pts::FiniteVectorArray{2})
 			a, b = pts[i], pts[i + 1]
 			for j in (i + 2):(n - 1)
 				segments_intersect(a, b, pts[j], pts[j + 1]) &&
-					throw(ArgumentError("polygon boundary intersects itself"))
+					_throw_argerror("polygon boundary intersects itself")
 			end
 			if i > one(i)
 				segments_intersect(a, b, pn, p1) &&
-					throw(ArgumentError("polygon boundary intersects itself"))
+					_throw_argerror("polygon boundary intersects itself")
 			end
 		end
 	end
 	return nothing
 end
-function _check_loop_large(pts::FiniteVectorArray{2})
+function _check_loop_large(pts)
 	# O(n log n), but allocating, algorithm for larger point lists
 	n = length(pts)
 	prev = @inbounds last(pts)
-	boxes = [let a = prev; prev = b; Box(min(a, b), max(a, b)) end for b in pts]
+	boxes = [let a = prev; prev = b; Box(min.(a, b), max.(a, b)) end
+		for b in pts]
 	for (i, j) in SpatialSorting.intersections(boxes)
 		# since `intersections` returns only pairs with `i < j`, we can skip
 		# half the checks:
@@ -67,7 +67,7 @@ function _check_loop_large(pts::FiniteVectorArray{2})
 		i0 = isone(i) ? oftype(i, n) : i - one(i)
 		j0 = isone(j) ? oftype(j, n) : j - one(j)
 		@inbounds segments_intersect(pts[i0], pts[i], pts[j0], pts[j]) &&
-			throw(ArgumentError("polygon boundary intersects itself"))
+			_throw_argerror("polygon boundary intersects itself")
 	end
 	return nothing
 end
@@ -94,7 +94,7 @@ end
 Returns one point in the given `poly` (given as a list of points).
 """
 function interior_point(loop)
-	points = FiniteVectorArray{2,Float64}(loop)
+	points = verify(all_are(isfinitept2), loop)
 	n = length(points)
 	@assert(n ≥ 3) # we won't store loops below this
 	j = argmin(points)
@@ -102,7 +102,7 @@ function interior_point(loop)
 	k = j == n ? 1 : j + 1
 	a, b, c = @inbounds points[i], points[j], points[k]
 	d = orient2(a, b, c)
-	iszero(d) && throw(ArgumentError("cusp on polygonal loop"))
+	iszero(d) && _throw_argerror("cusp on polygonal loop")
 	if d < 0
 		a, c = c, a
 	end
@@ -117,8 +117,8 @@ function interior_point(loop)
 	end
 	p = max_score < 0 ? a + ((b - a) + (c - a)) / 3 :
 		b + (@inbounds points[h] - b) / 2
-	point_in_loop(p, points) > 0 && return FiniteVector{2,Float64}(isfinite, p)
-	throw(ArgumentError("no interior point found for polygon"))
+	point_in_loop(p, points) > 0 && return p
+	_throw_argerror("no interior point found for polygon")
 end
 #««1 Triangulation wrapper
 #««2 Conversion to/from Triangulation
@@ -134,7 +134,7 @@ end
 end
 "conversion to a Matrix{Float64}, size 2xN, of coordinates"
 @inline _tri_pointlist(vertices) =
-	_itr_to_matrix(Float64, 2, (FiniteVector{2}(x) for x in vertices))
+	_itr_to_matrix(Float64, 2, (verify(isfinitept2, x) for x in vertices))
 @inline function _tri_pointlist(vertices::Matrix{Float64})
 	@assert size(vertices, 1) == 2
 	return vertices
@@ -153,7 +153,7 @@ _tri_segmentmarkerlist(boundary::AbstractVector{<:Integer}) = Int32.(boundary)
 
 "conversion to a Matrix{Float64}, size 2xN, of hole coorsinates"
 @inline _tri_holelist(holes) =
-	_itr_to_matrix(Float64, 2, (FiniteVector{2}(x) for x in holes))
+	_itr_to_matrix(Float64, 2, (verify(isfinitept2, x) for x in holes))
 @inline function _tri_holelist(holes::Matrix{Float64})
 	@assert size(holes, 1) == 2
 	return holes
@@ -192,7 +192,7 @@ function triangulate(vertices, labels = nothing;
 		pointlist, segmentlist, segmentmarkerlist, holelist)
 	(tri, _vor) = Triangulate.triangulate(flags, io)
 	tri.pointlist == pointlist ||
-		throw(ArgumentError("constraints changed the input vertex list"))
+		_throw_argerror("constraints changed the input vertex list")
 	raw_tris = reinterpret(reshape, NTuple{3,Int32}, tri.trianglelist)
 	append!(appendto, (reverse ? (labels[b], labels[a], labels[c]) :
 			(labels[a], labels[b], labels[c]) for (a, b, c) in raw_tris))
@@ -246,7 +246,7 @@ Triangulates a convex quadrilateral, or returns `nothing` if nonconvex.
 
 `proj` are the already-computed 2d projection of `points`."""
 function triangulate_quad(pts, proj, labels)
-	q1, q2, q3, q4 = proj
+	q1, q2, q3, q4 = verify(all_are(isfinitept2), proj)
 	d4 = orient2(q1, q2, q3)
 	d1 = orient2(q2, q3, q4)
 	d2 = orient2(q3, q4, q1)
@@ -264,27 +264,30 @@ function triangulate_quad(pts, proj, labels)
 	return nothing # nonconvex
 end
 @inline function _project_fast(points)
+	verify(all_are(isfinitept3), points)
 	lo = hi = first(points)
 	for p in Iterators.drop(points, 1)
 		lo = min(lo, p)
 		hi = max(hi, p)
 	end
 	# YES this can overflow. In theory. Frankly: I don't care.
-	axis = min_axis(FiniteVector{3}(isfinite, hi - lo))
-	return project2d.((axis,), points)
+	axis = min_axis(Verified(isfinitept3, hi - lo))
+	return Verified(all_are(isfinitept2),
+		[project2d(axis, Verified(isfinitept2, p)) for p in points])
 end
 @inline function _project_orth(points)
 	# compute the normal vector, and a corresponding direct orthogonal basis:
-	w = plane_normal(points)
+	w = verify(isfinitept3, plane_normal(points))
 	k = argmax(abs, w); ek = SA[k==1, k==2, k==3]
 	u = normalize(cross(w, ek))
 	v = cross(w, u)
 	origin = first(points)
-	return [SA[dot(u, p - origin), dot(v, p - origin)] for p in points]
+	return Verified(all_are(isfinitept2),
+		[SA[dot(u, p - origin), dot(v, p - origin)] for p in points])
 end
 function _triangulate_face(face::AbstractVector, project;
 		labels::AbstractVector = UnitRange{Int32}(eachindex(face)))
-	points = FiniteVectorArray{3,Float64}(face)
+	points = verify(all_are(isfinitept3), face)
 	n = length(points)
 	n < 3 && return NTuple{3,eltype(labels)}[]
 	n == 3 && return [(labels[1], labels[2], labels[3])]
@@ -319,7 +322,7 @@ default is `Int32(point index)`.
 """
 function triangulate_convex_face(pts; direction = nothing,
 		label = eachindex(pts))
-	points = FiniteVectorArray{3}(pts)	
+	points = verify(all_are(isfinitept3), pts)
 	faces = NTuple{3, eltype(label)}[]
 	length(points) < 3 && return faces
 	sizehint!(faces, length(points) - 2)

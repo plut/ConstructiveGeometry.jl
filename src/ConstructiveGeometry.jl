@@ -573,7 +573,7 @@ by being first projected on the least-square fit plane.
 function surface(pts, faces, method = :fast)
 	# FIXME, export this to some `triangulate_surface` function in the
 	# appropriate file.
-	vertices = FiniteVectorArray{3,Float64}(pts)
+	vertices = BasicGeometry.verify(BasicGeometry.all_are(BasicGeometry.isfinitept3), pts)
 	triangles = sizehint!(NTuple{3,Int}[], length(faces))
 	if method == :fast
 		triangulate = triangulate_face_fast

@@ -8,6 +8,7 @@ import Polyhedra # for convex hull
 import GLPK
 
 using .Projectors
+using ..BasicGeometry: verify, all_are, isfinitept2
 # using MiniQhull
 
 # Polyhedra interface««1
@@ -41,7 +42,7 @@ Identical points are dropped. Loop is implicit.
 Uses Andrew's monotone chain algorithm."""
 convex_hull_list(points) = convex_hull_list(Int32, points)
 function convex_hull_list(::Type{J}, pts) where{J<:Integer}
-	points = FiniteVectorArray{2}(pts)
+	points = verify(all_are(isfinitept2), pts)
 	perm = uniquesort!(collect(J, eachindex(points));
 		by = i->canonicalize(points[i]))
 	length(perm) ≤ 2 && return perm
