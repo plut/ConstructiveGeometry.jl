@@ -6,7 +6,8 @@ using LinearAlgebra
 using ..EquivalenceStructures
 using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
 	canonicalize, segments_intersect, point_in_segment, twice_signed_area,
-	_throw_argerror, Verified, verify, all_are, isfinitept2, isfinitept3
+	_throw_argerror
+using ..BasicGeometry.Verification
 using ..SpatialSorting: SpatialSorting, Box
 
 using StaticArrays

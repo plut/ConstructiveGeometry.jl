@@ -4,32 +4,53 @@ module ConvexHull
 using LinearAlgebra
 using StaticArrays
 
-import Polyhedra # for convex hull
+import Polyhedra; const PH = Polyhedra # for convex hull
 import GLPK
 
-using .Projectors
-using ..BasicGeometry: verify, all_are, isfinitept2
+using ..Projectors
+using ..BasicGeometry: verify, all_are, isfinitept2, det2, uniquesort!,
+	canonicalize, orient2
 # using MiniQhull
 
-# Polyhedra interface««1
+# `Polyhedra` interface««1
 @inline polyhedra_lib(T::Type{<:Real}) =
 	Polyhedra.DefaultLibrary{T}(GLPK.Optimizer)
 
-# fixing an oversight in Polyhedra.jl: it has multiplications but no
-# divisions
-@inline Base.:(/)(h::Polyhedra.HyperPlane, α::Real) =
-	Polyhedra.HyperPlane(h.a / α, h.β / α)
+#  # fixing an oversight in Polyhedra.jl: it has multiplications but no
+#  # divisions
+#  @inline Base.:(/)(h::Polyhedra.HyperPlane, α::Real) =
+#  	Polyhedra.HyperPlane(h.a / α, h.β / α)
+
+# converts a path to a matrix, with points as row:
+# FIXME: add a method to force the point dimension with Val(2) etc.
+# FIXME: accept iterators in addition to vectors
+@inline poly_vrep(points::AbstractVector) = stack(points; dim=1)
+@inline poly_vrep(points::Matrix) = points
+# FIXME: accept iterators in addition to vectors
+@inline poly_eltype(points::AbstractVector) = eltype(eltype(points))
+@inline poly_eltype(points::Matrix) = eltype(points)
 
 # HRepElement is the supertype of HalfSpace and HyperPlane
 @inline direction(h::Polyhedra.HRepElement) = h.a
 @inline function normalize(h::Polyhedra.HRepElement)
 	n = norm(direction(h))
-	(n ≠ 0) ? (h / n) : h
+	iszero(n) ? h : typeof(h)(h.a/n, h.β/n)
 end
 @inline (h::Polyhedra.HRepElement)(p) = dot(h.a, p) - h.β
 @inline ∈(p, h::Polyhedra.HyperPlane) = iszero(h(p))
 @inline Base.convert(T::Type{<:Polyhedra.HRepElement},
 		h::Polyhedra.HRepElement) = T(h.a, h.β)
+"""    vpoly(points...)
+Builds a `Polyhedra.polyhedron`, in vrep, from a list of points."""
+@inline function vpoly(points; lib=true)
+	# FIXME: pass a Val() instead of a Bool!
+	if lib
+		return PH.polyhedron(PH.vrep(poly_vrep(points))),
+			polyhedra_lib(poly_eltype(points))
+	else
+		return PH.polyhedron(PH.vrep(poly_vrep(points)))
+	end
+end
 
 # 2d convex hull ««1
 #««2 Convex hull. FIXME later, move this to specialized file.
@@ -40,7 +61,7 @@ The hull is counterclockwise, starting from its minimal (lex) point.
 Identical points are dropped. Loop is implicit.
 
 Uses Andrew's monotone chain algorithm."""
-convex_hull_list(points) = convex_hull_list(Int32, points)
+@inline convex_hull_list(points) = convex_hull_list(Int32, points)
 function convex_hull_list(::Type{J}, pts) where{J<:Integer}
 	points = verify(all_are(isfinitept2), pts)
 	perm = uniquesort!(collect(J, eachindex(points));
@@ -66,13 +87,12 @@ function convex_hull_list(::Type{J}, pts) where{J<:Integer}
 	return hull
 end
 
-"""
-    convex_hull([vector of 2d points])
+"""    convex_hull([vector of 2d points])
 
 Returns the convex hull (as a vector of 2d points, ordered in direct
 order).
 """
-convex_hull(points::AbstractVector{<:StaticVector{2}}) =
+@inline convex_hull(points::AbstractVector{<:StaticVector{2}}) =
 	points[convex_hull_list(points)]
 
 # """
@@ -133,13 +153,11 @@ convex_hull(points::AbstractVector{<:StaticVector{2}}) =
 """     convex_hull(vector of 3d points)
 
 Returns the convex hull of these points, as a pair `(points, faces)`.
-All the faces are triangles.
-"""
-function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
-	isempty(p) && return (points = SVector{3,T}[], faces=SVector{3,Int}[])
-	M = reduce(hcat, p)
-	PH = Polyhedra
-	poly = PH.polyhedron(PH.vrep(transpose(M)), polyhedra_lib(T))
+All the faces are triangles, oriented outwards."""
+function convex_hull(pts::AbstractVector{<:StaticVector{3,T}}) where{T}
+	isempty(pts) && return (points = SVector{3,T}[], faces=SVector{3,Int}[])
+	M = Float64[p[j] for p in pts, j in 1:3]
+	poly = PH.polyhedron(PH.vrep(M), polyhedra_lib(Float64))
 	PH.removevredundancy!(poly)
 	V = SVector{3,T}.(collect(PH.points(poly)))
 
@@ -148,7 +166,6 @@ function convex_hull(p::AbstractVector{<:StaticVector{3,T}}) where{T}
 		h = PH.get(poly, i)
 		pts = PH.incidentpointindices(poly, i) # vector of indices of points
 		vlist = [SVector{3,T}(PH.get(poly, j)) for j in pts]
-		length(vlist) ≥ 3 || continue
 		for t in triangulate_face(vlist; direction = h.a)
 			push!(triangles, ntuple(k->pts[t[k]].value, 3))
 		end

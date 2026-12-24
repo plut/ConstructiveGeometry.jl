@@ -1,10 +1,9 @@
-"""
-    Projectors
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+"""    Projectors
 
 This module contains tool to define 3d → 2d projections:
  - `main_axis`, `project2d`, `project1d`
- - `Projector` class (encapsulating projection and lift).
-"""
+ - `Projector` class (encapsulating projection and lift)."""
 module Projectors
 using LinearAlgebra
 using StaticArrays
@@ -15,7 +14,7 @@ using StaticArrays
 Returns that of the six basic axes (±x,y,z, labelled as integers ±1,2,3)
 which is closest to the given `direction`.
 """
-function main_axis(direction)#««
+function main_axis(direction)
 	@inbounds (a1, a2, a3) = abs.(direction)
 	if a2 < a1
 		a1 < a3 && @goto max3
@@ -24,7 +23,7 @@ function main_axis(direction)#««
 		return direction[2] > 0 ? 2 : -2
 	end; @label max3
 		return direction[3] > 0 ? 3 : -3
-end#»»
+end
 """
     project2d(axis, vector)
 
@@ -32,7 +31,7 @@ Given an axis ±1,2,3 computed by `main_axis`, computes
 a faithful, orientation-preserving projection of the `vector`
 as a normal to the axis, given by selecting two coordinates.
 """
-function project2d(axis, vec)#««
+function project2d(axis, vec)
 	# orientation-preserving projection:
 	axis == 1 && return (vec[2], vec[3])
 	axis == 2 && return (vec[3], vec[1])
@@ -41,14 +40,14 @@ function project2d(axis, vec)#««
 	axis ==-2 && return (vec[1], vec[3])
 	@assert axis == -3
 	             return (vec[2], vec[1])
-end#»»
+end
 """
     project1d(axis, vector)
 
 Given an axis ±1,2,3 computed by `main_axis`,
 computes the projection of the `vector` along the axis.
 """
-function project1d(axis, vec)#««
+function project1d(axis, vec)
 	axis == 1 && return vec[1]
 	axis == 2 && return vec[2]
 	axis == 3 && return vec[3]
@@ -56,7 +55,7 @@ function project1d(axis, vec)#««
 	axis ==-2 && return -vec[2]
 	@assert axis == -3
 	             return -vec[3]
-end#»»
+end
 
 # Projector ««1
 """

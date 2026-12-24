@@ -27,7 +27,7 @@ The `boxes` may be of any type, as long as the following operations exist:
 """
 module SpatialSorting
 using StaticArrays
-using ..BasicGeometry: verify, istolerance
+using ..BasicGeometry.Verification
 
 "non-allocating version of `Base.partialsort!`."
 Base.@propagate_inbounds function partialqsort!(array, k; by::F) where{F}

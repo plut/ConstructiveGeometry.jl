@@ -32,6 +32,7 @@ isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
 #  end
 @testset "PowerOfTwo & wide arithmetic" begin
 	G = BasicGeometry
+	W = BasicGeometry.WideOps
 	p = G.PowerOfTwo(3)
 	@test Int(p) == 8
 	@test Float64(p) == 8.0
@@ -39,8 +40,8 @@ isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
 	@test p * 1.5 == 12.0
 	@test (p << Val(2)) * p == G.PowerOfTwo(8)
 
-	@test G.wide_mul(Int32(100_000), Int32(100_000)) === Int64(10_000_000_000)
-	@test G.wide_det2((Int64(1) << 40, 0), (0, Int64(1) << 40)) === Int128(1) << 80
+	@test W.wide_mul(Int32(100_000), Int32(100_000)) === Int64(10_000_000_000)
+	@test W.wide_det2((Int64(1) << 40, 0), (0, Int64(1) << 40)) === Int128(1) << 80
 end
 @testset "orient2, area, and 2D predicates" begin
 	G = BasicGeometry
@@ -88,7 +89,7 @@ end
 	@test G.project2d(-3, v) === SVector{2,Float64}((20.0, 10.0))
 end
 @testset "ArrayVec" begin
-	using .BasicGeometry: ArrayVec, capacity
+	using .BasicGeometry.ArrayVecs
     v = @inferred ArrayVec{6,Int}()
     @test isempty(v)
     @test length(v) == 0

@@ -3,10 +3,11 @@ isdefined(@__MODULE__, :BasicGeometry) || include("../src/BasicGeometry.jl")
 isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 @testset "Triangulation: convex & planar faces" begin
 	G = BasicGeometry
+	V = BasicGeometry.Verification
 	T = Triangulation
 	p = [SA[8., 1., 2.], SA[8., 3., 2.], SA[8., 3., 4.],
 		SA[8., 1., 4.], SA[8., 2., 3.], SA[8., 2., 2.]]
-	@test abs(first(G.unwrap(G.plane_normal(p)))) ≈ 1
+	@test abs(first(V.unwrap(G.plane_normal(p)))) ≈ 1
 	labels = Int32[12, 21, 33, 41, 52, 65]
 	for s in (-1, 1)
 		tris = T.triangulate_convex_face(p; direction = s)
@@ -17,7 +18,7 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
 	@test isempty(T.triangulate_convex_face([SA[0, 0, 0], SA[1, 1, 1], SA[2, 2, 2]]))
-	@test_throws G.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
+	@test_throws V.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
 
 	# Non-convex L-shaped 3D face triangulation
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],
@@ -87,7 +88,7 @@ end
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
 	@test isempty(T.triangulate_convex_face([SA[0, 0, 0], SA[1, 1, 1], SA[2, 2, 2]]))
-	@test_throws BasicGeometry.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
+	@test_throws BasicGeometry.Verification.PredicateError T.triangulate_convex_face([(Inf, 0, 0)])
 
 	# Non-convex L-shaped 3D face (fast vs orth)
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],

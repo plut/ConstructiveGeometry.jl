@@ -35,6 +35,14 @@ end
 @inline canonicalize(v::StaticVector) = canonicalize.(v)
 
 #««2 Wide multiplication, dot, cross products
+"""    WideOps
+
+Exports widening bilinear operations: mul, dot, cross..."""
+module WideOps
+using FixedPointNumbers
+using StaticArrays
+export wide_mul, wide_div, wide_dot, wide_cross, wide_norm, wide_det2
+
 """    wide_mul(x, y)
 
 Computes the product, widening the type if needed (for integer-based types)."""
@@ -52,6 +60,9 @@ end
 		div(W(reinterpret(a)), W(reinterpret(b)), RoundNearest))
 end
 
+Base.@propagate_inbounds wide_det2(u, v) =
+	wide_mul(u[1], v[2]) - wide_mul(u[2], v[1])
+Base.@propagate_inbounds wide_det2(a, b, c) = wide_det2(b - a, c - a)
 "wide_cross(u, v): cross-product, with wide_mul output type."
 @inline wide_cross(u, v) = SVector(
 	wide_mul(u[2], v[3]) - wide_mul(u[3], v[2]),
@@ -60,6 +71,8 @@ end
 @inline wide_dot(u, v) = mapreduce(wide_mul, +, u, v)
 "wide_norm(u): ‖u‖₂², with wide_mul output type."
 @inline wide_norm(u) = sum(x->wide_mul(x, x), u)
+end # module WideOps
+using .WideOps
 
 #««2 PowerOfTwo
 struct PowerOfTwo{T} <: Real
@@ -95,7 +108,12 @@ Base.isfinite(::PowerOfTwo) = true
 Base.ispow2(::PowerOfTwo) = true
 
 #««2 `ArrayVec`: stack-allocated vector with bounded capacity
-# FIXME: use this to encode triangle-triangle intersection!
+"""    ArrayVecs
+
+A module exporting at once `ArrayVec` and `capacity`."""
+module ArrayVecs
+using StaticArrays
+export ArrayVec, capacity
 """    ArrayVec{N,T}
 
 A mutable, fixed-capacity vector holding up to `N` elements of type `T`."""
@@ -146,8 +164,17 @@ Base.@propagate_inbounds Base.pop!(v::ArrayVec) =
 	end
 	return out
 end
-
+end # module ArrayVec
 #««2 `Verified`: statically guarantee predicates on values
+"""    Verification
+
+A module exporting the verification functions: `verify`, `Verified`,
+	etc."""
+module Verification
+export Verified, verify, unwrap
+export all_are, istolerance, isfinitept2, isfinitept3
+using ..BasicGeometry: PowerOfTwo
+
 struct PredicateError{P,T} <: Exception
 	value::T
 	@inline PredicateError{P}(value) where{P} = new{P,typeof(value)}(value)
@@ -229,6 +256,9 @@ Base.eachindex(v::Verified{<:AllAre}) = eachindex(v.value)
 Base.eltype(::Type{Verified{AllAre{P}, V}}) where {P, V} =
 	Verified{P, eltype(V)}
 
+end # module Verification
+using .Verification
+
 #««1 Planar geometry
 #««2 Basic functions: norm, determinant, orientation
 @inline norm²(x) = sum(abs2, x)
@@ -240,9 +270,6 @@ Base.@propagate_inbounds det2(::Type{T}, u, v) where{T} =
 	det2((T(u[1]), T(u[2])), (T(v[1]), T(v[2])))
 Base.@propagate_inbounds det2(::Type{T}, a, b, c) where{T} =
 	det2((T(a[1]), T(a[2])), (T(b[1]), T(b[2])), (T(c[1]), T(c[2])))
-Base.@propagate_inbounds wide_det2(u, v) =
-	wide_mul(u[1], v[2]) - wide_mul(u[2], v[1])
-Base.@propagate_inbounds wide_det2(a, b, c) = wide_det2(b - a, c - a)
 """    orient2(a, b, c)
 Determinant of the triangle (abc), as a `Float64`,
 returning the correct orientation (Shewchuck's rounding); positive for ↺.

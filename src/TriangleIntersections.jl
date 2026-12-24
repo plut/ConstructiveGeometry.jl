@@ -11,8 +11,10 @@ The triangles vertices may be of any type supporting indexation,
 `cross`, and `dot`, and interaction with the `Projector` type."""
 module TriangleIntersections
 using LinearAlgebra
-using ..BasicGeometry: det2, orient2, wide_cross, wide_dot, wide_div, wide_mul,
-	ArrayVec, istolerance, verify, Verified
+using ..BasicGeometry: det2, orient2
+using ..BasicGeometry.WideOps
+using ..BasicGeometry.Verification
+using ..BasicGeometry.ArrayVecs
 using ..Projectors
 using StaticArrays
 

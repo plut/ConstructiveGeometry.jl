@@ -1,5 +1,9 @@
  + utiliser ArrayVec dans TriangleIntersections
  - regrouper la vérification, l'élargissement en sous-modules, ArrayVec
+# Notable commits
+  3c31e0c: last commit before libigl
+  fe992e7: first changes in CornerTables.jl
+  5580a84: implementation plan
 # Optimization
  * pré-allouer la pile sur la pile pour les intersections d'arbres
 # 1d paths

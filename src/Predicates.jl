@@ -9,8 +9,8 @@ used for simplifying boolean CSG operations."""
 module Predicates
 using StaticArrays
 
-using ..BasicGeometry: _throw_argerror, _throw_dimmismatch, ArrayVec,
-	uniquesort!
+using ..BasicGeometry: _throw_argerror, _throw_dimmismatch, uniquesort!
+using ..BasicGeometry.ArrayVecs
 public Circuit, Transitions, compose, evaluate, fuse_gates
 
 # a trivial helper, mainly for readability
