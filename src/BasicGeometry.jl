@@ -52,12 +52,12 @@ Computes the product, widening the type if needed (for integer-based types)."""
 	W = widen(T)
 	reinterpret(Fixed{W,M+N}, W(reinterpret(T, x)) * W(reinterpret(T, y)))
 end
-@inline wide_div(a::Integer, b::Integer) = div(a, b, RoundNearest)
-@inline wide_div(a::AbstractFloat, b::AbstractFloat) = a / b
-@inline function wide_div(a::Fixed{T,M}, b::Fixed{U,N}) where{T,U,M,N}
+@inline round_div(a::Integer, b::Integer) = div(a, b, RoundNearest)
+@inline round_div(a::AbstractFloat, b::AbstractFloat) = a / b
+@inline function round_div(a::Fixed{T,M}, b::Fixed{U,N}) where{T,U,M,N}
 	W = promote_type(T,U)
-	reinterpret(Fixed{W,M-N},
-		div(W(reinterpret(a)), W(reinterpret(b)), RoundNearest))
+	q = div(W(reinterpret(a)), W(reinterpret(b)), RoundNearest)
+	return reinterpret(Fixed{W,M-N},q)
 end
 
 Base.@propagate_inbounds wide_det2(u, v) =
@@ -73,7 +73,34 @@ Base.@propagate_inbounds wide_det2(a, b, c) = wide_det2(b - a, c - a)
 @inline wide_norm(u) = sum(x->wide_mul(x, x), u)
 end # module WideOps
 using .WideOps
+#««2 SZero
+module StaticZero
+export Zero
+"""    SZero
 
+Type of a statically zero value."""
+struct SZero <: Real end
+"""    Zero
+Statically zero value."""
+const Zero = SZero()
+Base.:+(::SZero, a::Real) = a
+Base.:+(a::Real, ::SZero) = a
+Base.:+(::SZero, ::SZero) = Zero
+Base.:-(::SZero, a::Real) = -a
+Base.:-(a::Real, ::SZero) = a
+Base.:-(::SZero, ::SZero) = Zero
+Base.:*(::SZero, a::Real) = Zero
+Base.:*(a::Real, ::SZero) = Zero
+Base.:*(::SZero, ::SZero) = Zero
+Base.zero(::Type{SZero}) = Zero
+Base.zero(::SZero) = Zero
+Base.iszero(::SZero) = true
+Base.isone(::SZero) = false
+Base.isfinite(::SZero) = true
+Base.convert(::Type{T}, ::SZero) where{T<:Number} = zero(T)
+Base.promote_rule(::Type{T}, ::Type{SZero}) where{T} = T
+@inline Base.show(io::IO, ::SZero) = print(io, "0")
+end # module StaticZero
 #««2 PowerOfTwo
 struct PowerOfTwo{T} <: Real
 	log::T
@@ -106,6 +133,8 @@ Base.:^(a::PowerOfTwo, n::Integer) = PowerOfTwo(log2(a)*n)
 Base.inv(a::PowerOfTwo) = PowerOfTwo(-log2(a))
 Base.isfinite(::PowerOfTwo) = true
 Base.ispow2(::PowerOfTwo) = true
+Base.isone(a::PowerOfTwo) = iszero(log2(a))
+Base.iszero(a::PowerOfTwo) = false
 
 #««2 `ArrayVec`: stack-allocated vector with bounded capacity
 """    ArrayVecs
@@ -399,8 +428,7 @@ end
 """    max_axis(direction)
 
 Returns that of the six basic axes (±x,y,z, labelled as integers ±1,2,3)
-which is closest to the given `direction`.
-"""
+which is closest to the given `direction`."""
 function max_axis(direction)
 	v = verify(isfinitept3, direction)
 	a1, a2, a3 = abs.(v)

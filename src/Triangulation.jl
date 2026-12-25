@@ -1,13 +1,15 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
 isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
 module Triangulation
 using LinearAlgebra
 using ..EquivalenceStructures
-using ..BasicGeometry: min_axis, max_axis, orient2, project2d, plane_normal,
+using ..BasicGeometry: min_axis, max_axis, orient2, 
 	canonicalize, segments_intersect, point_in_segment, twice_signed_area,
 	_throw_argerror
 using ..BasicGeometry.Verification
+using ..Projectors
 using ..SpatialSorting: SpatialSorting, Box
 
 using StaticArrays
@@ -226,21 +228,6 @@ function triangulate_loop(outer, labels=nothing, holes = ();
 	return triangulate(Iterators.flatten(all_rings), labels;
 		edges, holes = hole_seeds, appendto, reverse)
 end
-#  """    triangulate_loop(loop, labels)
-#  Triangulates a closed loop, returning triangles in the same orientation.
-#  """
-#  function triangulate_loop(loop, labels = UnitRange{Int32}(eachindex(loop)))
-#  	reverse = twice_signed_area(loop) < 0
-#  	n = length(loop)
-#  	edges = Matrix{Int32}(undef, 2, n)
-#  	for i in 2:n
-#  		edges[1, i] = i
-#  		edges[2, i] = i-1
-#  	end
-#  	edges[1, 1] = 1
-#  	edges[2, 1] = n
-#  	return triangulate(loop, labels; edges, reverse)
-#  end
 """    triangulate_quad(pts, proj, labels)
 
 Triangulates a convex quadrilateral, or returns `nothing` if nonconvex.
@@ -264,17 +251,9 @@ function triangulate_quad(pts, proj, labels)
 	end
 	return nothing # nonconvex
 end
-@inline function _project_fast(points)
-	verify(all_are(isfinitept3), points)
-	lo = hi = first(points)
-	for p in Iterators.drop(points, 1)
-		lo = min(lo, p)
-		hi = max(hi, p)
-	end
-	# YES this can overflow. In theory. Frankly: I don't care.
-	axis = min_axis(Verified(isfinitept3, hi - lo))
-	return Verified(all_are(isfinitept2),
-		[project2d(axis, Verified(isfinitept2, p)) for p in points])
+@inline function _project_axis(points)
+	proj = axis_projector(points)
+	return Verified(all_are(isfinitept2), proj.(points))
 end
 @inline function _project_orth(points)
 	# compute the normal vector, and a corresponding direct orthogonal basis:
@@ -301,17 +280,17 @@ function _triangulate_face(face::AbstractVector, project;
 	return triangulate_loop(loop, labels, ();
 		reverse = twice_signed_area(loop) < 0)
 end
-"""    triangulate_face_fast(face; labels)
+"""    triangulate_face_axis(face; labels)
 Triangulates a 3d loop, using fast projection (coordinate-elimination).
 
 See `triangulate_face_orth` for slower, but better quality."""
-triangulate_face_fast(face; kw...) =
-	_triangulate_face(face, _project_fast; kw...)
+triangulate_face_axis(face; kw...) =
+	_triangulate_face(face, _project_axis; kw...)
 """    triangulate_face_orth(face; labels)
 Triangulates a 3d loop, using orthogonal projection
 to the best-fit (L²) plane.
 
-See `triangulate_face_fast` for the faster, lower-quality version."""
+See `triangulate_face_axis` for the faster, lower-quality version."""
 triangulate_face_orth(face; kw...) =
 	_triangulate_face(face, _project_orth; kw...)
 
@@ -329,13 +308,13 @@ function triangulate_convex_face(pts; direction = nothing,
 	sizehint!(faces, length(points) - 2)
 	if isnothing(direction)
 		all(==(first(points)), points) && return faces
-		axis = max_axis(plane_normal(points))
+		proj = Projector(plane_normal(points))
 	else
-		axis = direction
+		proj = Projector(direction)
 	end
 
 	# compute deduplicated 2d projections of the points:
-	raw_proj = [canonicalize(project2d(axis, p)) for p in points]
+	raw_proj = [canonicalize(proj(p)) for p in points]
 	proj, class = EquivalenceStructures.uniquenames(raw_proj)
 	ids = Vector{eltype(label)}(undef, length(proj))
 	@inbounds for (i, c) in enumerate(class)

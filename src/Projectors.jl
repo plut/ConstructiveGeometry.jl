@@ -1,65 +1,77 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 """    Projectors
 
-This module contains tool to define 3d → 2d projections:
- - `main_axis`, `project2d`, `project1d`
- - `Projector` class (encapsulating projection and lift)."""
+ - `AxisProjector` class (encapsulating projection and lift).
+ - Point cloud projection.
+"""
 module Projectors
 using LinearAlgebra
 using StaticArrays
-# main_axis««1
-"""
-    main_axis(direction)
+using ..BasicGeometry: _throw_argerror
+using ..BasicGeometry.Verification
+using ..BasicGeometry.WideOps
+using ..BasicGeometry.StaticZero
 
-Returns that of the six basic axes (±x,y,z, labelled as integers ±1,2,3)
-which is closest to the given `direction`.
-"""
-function main_axis(direction)
-	@inbounds (a1, a2, a3) = abs.(direction)
-	if a2 < a1
-		a1 < a3 && @goto max3
-		return direction[1] > 0 ? 1 : -1
-	elseif a2 > a3
-		return direction[2] > 0 ? 2 : -2
-	end; @label max3
-		return direction[3] > 0 ? 3 : -3
-end
-"""
-    project2d(axis, vector)
+export AxisProjector, OrthProjector
 
-Given an axis ±1,2,3 computed by `main_axis`, computes
-a faithful, orientation-preserving projection of the `vector`
-as a normal to the axis, given by selecting two coordinates.
-"""
-function project2d(axis, vec)
-	# orientation-preserving projection:
-	axis == 1 && return (vec[2], vec[3])
-	axis == 2 && return (vec[3], vec[1])
-	axis == 3 && return (vec[1], vec[2])
-	axis ==-1 && return (vec[3], vec[2])
-	axis ==-2 && return (vec[1], vec[3])
-	@assert axis == -3
-	             return (vec[2], vec[1])
-end
-"""
-    project1d(axis, vector)
-
-Given an axis ±1,2,3 computed by `main_axis`,
-computes the projection of the `vector` along the axis.
-"""
-function project1d(axis, vec)
-	axis == 1 && return vec[1]
-	axis == 2 && return vec[2]
-	axis == 3 && return vec[3]
-	axis ==-1 && return -vec[1]
-	axis ==-2 && return -vec[2]
-	@assert axis == -3
-	             return -vec[3]
+#««1 `AbstractProjector`
+abstract type AbstractProjector end
+struct FormalInv{X}
+	x::X
 end
 
-# Projector ««1
-"""
-    Projector
+const Vec3 = Union{AbstractVector{<:Real},NTuple{3,<:Real},Verified{typeof(isfinitept3)}}
+@inline (T::Type{<:AbstractProjector})(direction::Vec3,
+	origin= SA[Zero,Zero,Zero])= _projector(T, direction, origin)
+
+# syntactic sugar: p(v) and inv(p)(u)
+@inline (p::AbstractProjector)(v) = project(p, v)
+Base.inv(p::AbstractProjector) = FormalInv{typeof(p)}(p)
+@inline (l::FormalInv{<:AbstractProjector})(u) = lift(l.x, u)
+
+@inline project(p::AbstractProjector, v) =
+	_project(p, SVector{3}(unwrap(verify(isfinitept3, v))))
+@inline lift(p::AbstractProjector, u) =
+	_lift(p, SVector{2}(unwrap(verify(isfinitept2, u))))
+
+#««1 Axis projector: `AxisProjector` type
+#««2 Axes
+module Axes
+"""    Axis
+An `Enum` encoding one of the six basic directions ±{x,y,z}.
+Encoding uses bit tricks: -dir = dir ⊻ 1; abs(dir) = dir & 6; etc."""
+@enum Axis::UInt8 begin
+	PosX = 0
+	NegX = 1
+	PosY = 2
+	NegY = 3
+	PosZ = 4
+	NegZ = 5
+end
+Base.:-(a::Axis) = Axis(Integer(a) ⊻ 1)
+end
+using .Axes
+
+"""    max_axis(direction)
+
+Returns that of the six basic axes (±x,y,z, labelled a an `Axis`)
+which is closest to the given `direction`."""
+function max_axis(direction)
+	v = verify(isfinitept3, direction)
+	a1, a2, a3 = abs.(v)
+	if a1 ≥ a2 && a1 ≥ a3
+		iszero(a1) && _throw_argerror("null normal", direction)
+		return v[1] > 0 ? Axes.PosX : Axes.NegX
+	elseif a2 ≥ a3
+		iszero(a2) && _throw_argerror("null normal", direction)
+		return v[2] > 0 ? Axes.PosY : Axes.NegY
+	else
+		iszero(a3) && _throw_argerror("null normal", direction)
+		return v[3] > 0 ? Axes.PosZ : Axes.NegZ
+	end
+end
+#««2 Type definition
+"""    AxisProjector
 
 A structure containing information about a 3d -> 2d projection
 defined via selecting coordinates (so not orthogonal),
@@ -67,130 +79,168 @@ and optionally about the lift back to a certain plaine in 3d.
 
 Can be applied to any type by defining methods for `lift` and `project`.
 """
-struct Projector{T}
-	dir::Int8
+struct AxisProjector{T} <: AbstractProjector
+	axis::Axis
 	lift::NTuple{3,T}
+	@inline AxisProjector(axis::Axis, x::T, y::T, z::T) where{T} =
+		new{T}(axis, (x, y, z))
 end
-
-@inline main_axis(p::Projector) = p.dir
-struct FormalInv{X}
-	x::X
+"helper function for computing the AxisProjector value."
+@inline function _projector_div(a::Axis, u1::AbstractFloat, u2, u3, d)
+	q = inv(u1)
+	return AxisProjector(a, -u2*q, -u3*q, oftype(u1, d*q))
 end
-"""
-    Projector(direction)
-
-Computes a linear projector,
-i.e. just a pair of coordinates to extract for
-orientation-preserving, faithful 3d→2d projection.
-"""
-@inline function Projector(direction::AbstractVector) # no lift
-	@inbounds u1 = direction[1]
-	@inbounds u2 = direction[2]
-	@inbounds u3 = direction[3]
-  @inbounds a1 = abs(u1)
-	@inbounds a2 = abs(u2)
-	@inbounds a3 = abs(u3)
-	P = Projector{eltype(direction)}
-	if a1 < a2
-		if a2 < a3 @goto max3; end
-		u2 > 0 && return P( 2, (0,0,0))
-		          return P(-2, (0,0,0))
-	elseif a1 < a3
-		@label max3
-		# (x,y) lifts to (y,x,z) st ay+bx+cz=d i.e. z=(d-bx-ay)/c
-		u3 > 0 && return P( 3, (0,0,0))
-		          return P(-3, (0,0,0))
-	else # max1
-		# (x,y) lifts to (z,x,y) st az+bx+cy=d i.e. z=(d-bx-cy)/a
-		u1 > 0 && return P( 1, (0,0,0))
-		          return P(-1, (0,0,0))
+@inline function _projector_div(a::Axis, u1, u2, u3, d)
+	c2 = -round_div(u2, u1)
+	c3 = -round_div(u3, u1)
+	c0 = oftype(c2, round_div(d, u1))
+	return AxisProjector(a, c2, c3, c0)
+end
+@inline function _projector_sign(a::Axis, u1, u2, u3, d)
+	iszero(u1) && _throw_argerror("null normal: ", u1)
+	if u1 > 0
+		return _projector_div(a, u1, u2, u3, d)
+	else
+		return _projector_div(-a, u1, u3, u2, d)
 	end
 end
+"""    AxisProjector(direction, [origin])
 
-"""
-    Projector(direction, point)
+Without the origin: computes a linear projector, which only extracts a pair
+of coordinates for orientation-preserving 3d→2d projection.
 
-Computes an affine projector, i.e. defines the affine lift
-as well as the projection.
-"""
-@inline function Projector(direction::AbstractVector, point)
-	@inbounds u1 = direction[1]
-	@inbounds u2 = direction[2]
-	@inbounds u3 = direction[3]
-  @inbounds a1 = abs(u1)
-	@inbounds a2 = abs(u2)
-	@inbounds a3 = abs(u3)
-	d = dot(direction, point)
-	P = Projector{eltype(direction)}
-	if a1 < a2
-		if a2 < a3 @goto max3; end
-		# (x,y) lifts to (y,z,x) st ay+bz+cx=d, ie z=(d-cx-ay)/b
-		u2 > 0 && return P( 2, (-u3/u2, -u1/u2, d/u2))
-		# (x,y) lifts to (x,z,y) st ax+bz+cy=d, ie z=(d-ax-cy)/b
-		          return P(-2, (-u1/u2, -u3/u2, d/u2))
-	elseif a1 < a3
-		@label max3
-		# (x,y) lifts to (y,x,z) st ay+bx+cz=d i.e. z=(d-bx-ay)/c
-		u3 > 0 && return P( 3, (-u1/u3, -u2/u3, d/u3))
-		          return P(-3, (-u2/u3, -u1/u3, d/u3))
-	else # max1
-		# (x,y) lifts to (z,x,y) st az+bx+cy=d i.e. z=(d-bx-cy)/a
-		u1 > 0 && return P( 1, (-u2/u1, -u3/u1, d/u1))
-		          return P(-1, (-u3/u1, -u2/u1, d/u1))
+With the origin: computes an affine projector, i.e. defines the affine lift
+as well as the projection."""
+@inline function _projector(::Type{AxisProjector}, direction, origin)
+	dir = verify(isfinitept3, direction)
+	v1, v2, v3 = dir
+	a1, a2, a3 = abs(v1), abs(v2), abs(v3)
+	d = wide_dot(dir, origin)
+	if a1 ≥ a2 && a1 ≥ a3
+		return _projector_sign(PosX, v1, v2, v3, d)
+	elseif a2 ≥ a3
+		return _projector_sign(PosY, v2, v3, v1, d)
+	else
+		return _projector_sign(PosZ, v3, v1, v2, d)
 	end
 end
-"""
-    project(p::Projector, u)
-
-Computes the projection for a given vector.
-This has, by default, methods for `Tuple`, `AbstractVector`,
-and `StaticVector{3}`. To make this module work with other types,
-these methods should be extended (cf. the `StaticVector{3}` method definition).
-"""
-@inline function project(p::Projector, u)
-	p.dir == 1 && return (u[2], u[3])
-	p.dir == 2 && return (u[3], u[1])
-	p.dir == 3 && return (u[1], u[2])
-	p.dir ==-1 && return (u[3], u[2])
-	p.dir ==-2 && return (u[1], u[3])
-	@assert p.dir ==-3
-	              return (u[2], u[1])
-	@assert false
+#««2 `project`, `lift`
+function _project(p::AxisProjector, v)
+	p.axis == Axes.PosX && return SA[v[2], v[3]]
+	p.axis == Axes.NegX && return SA[v[3], v[2]]
+	p.axis == Axes.PosY && return SA[v[3], v[1]]
+	p.axis == Axes.NegY && return SA[v[1], v[3]]
+	p.axis == Axes.PosZ && return SA[v[1], v[2]]
+	p.axis == Axes.NegZ && return SA[v[2], v[1]]
+	_throw_argerror("axis must be ±{1,2,3}, got ", p.axis)
 end
-"""
-    lift(p::Projector, u)
 
-Computes the affine lift for a vector.
-This has, by default, methods for `Tuple`, `AbstractVector`,
-and `StaticVector{2}`. To make this module work with other types,
-these methods should be extended (cf. the `StaticVector{2}` method definition).
-"""
-@inline function lift(p::Projector, u)
-	z = p.lift[1]*u[1]+p.lift[2]*u[2]+p.lift[3]
-	p.dir == 1 && return (z, u[1], u[2])
-	p.dir == 2 && return (u[2], z, u[1])
-	p.dir == 3 && return (u[1], u[2], z)
-	p.dir ==-1 && return (z, u[2], u[1])
-	p.dir ==-2 && return (u[1], z, u[2])
-	# for type-stability, no `if` here:
-	@assert p.dir ==-3 
-	              return (u[2], u[1], z)
+function _lift(p::AxisProjector, u)
+	z = p.lift[1]*u[1] + p.lift[2]*u[2] + p.lift[3]
+	p.axis == Axes.PosX && return SA[z, u[1], u[2]]
+	p.axis == Axes.NegX && return SA[z, u[2], u[1]]
+	p.axis == Axes.PosY && return SA[u[2], z, u[1]]
+	p.axis == Axes.NegY && return SA[u[1], z, u[2]]
+	p.axis == Axes.PosZ && return SA[u[1], u[2], z]
+	p.axis == Axes.NegZ && return SA[u[2], u[1], z]
+	_throw_argerror("unknown axis: ", p.axis) # type stability
 end
-# syntactic sugar: p(u) and inv(p)(u)
-@inline (p::Projector)(u) = project(p,u)
-Base.inv(p::Projector) = FormalInv{typeof(p)}(p)
-@inline (l::FormalInv{<:Projector})(u) = lift(l.x, u)
 
-@inline lift(p::Projector, u::AbstractVector) = [lift(p,(u...,))...]
-@inline project(p::Projector, u::AbstractVector) = [project(p,(u...,))...]
-@inline lift(p::Projector, u::StaticVector{2}) =
-	SVector{3,eltype(u)}(lift(p,u.data))
-@inline project(p::Projector, u::StaticVector{3}) =
-	SVector{2,eltype(u)}(project(p,(u.data)))
+#««2 Point cloud projection, using bounding box
+"""    min_axis(v)
 
+Given a posiive vector v (max - min of bbox), returns the axis of
+minimal extent, preserving orientation."""
+function min_axis(v)
+	v1, v2, v3 = verify(isfinitept3, v)
+	if v1 < v2 && v1 < v3
+		return Axes.PosX
+	elseif v2 < v3
+		return Axes.PosY
+	else
+		return Axes.PosZ
+	end
+end
+"""    AxisProjector(points)
+
+Computes a 2d axis projector which should approximately preserve
+the shape of the point cloud, eliminating the smallest extended dimension
+from the bounding-box of the points."""
+function AxisProjector(points)
+	points = verify(all_are(isfinitept3), points)
+	lo = hi = first(points)
+	for p in Iterators.drop(points, 1)
+		lo = min.(lo, p)
+		hi = max.(hi, p)
+	end
+	# YES this can overflow. In theory. Frankly: I don't care.
+	axis = min_axis(Verified(isfinitept3, hi - lo))
+	return AxisProjector(axis, Zero, Zero, Zero)
+end
+
+#««1 Orthogonal projector: `OrthProjector` type
+#««2 Type definition
+"""    OrthProjector{U,V}
+
+An orthogonal projector, with optionally lifting coordinates."""
+struct OrthProjector{U,V} <: AbstractProjector
+	v1::SVector{3,U}
+	v2::SVector{3,U}
+	origin::SVector{3,V}
+	@inline OrthProjector(v1::StaticVector{3,U}, v2::StaticVector{3,U},
+		origin::StaticVector{3,V}) where{U,V} = new{U,V}(v1, v2, origin)
+end
+@inline function _projector(::Type{OrthProjector}, direction, origin)
+	w = verify(isfinitept3, direction)
+	a = max_axis(w)
+	# compute k = max axis and u = (w ∧ eₖ):
+	if a in (PosX, NegX)
+		u0 = SA[0, w[3], -w[2]]
+	elseif a in (PosY, NegY)
+		u0 = SA[-w[3], 0, w[1]]
+	else
+		u0 = SA[w[2], -w[1], 0]
+	end
+	u1 = normalize(u0)
+	v0 = wide_cross(w, u1)
+	v1 = oftype(u1, normalize(v0))
+	return OrthProjector(u1, v1, SVector{3}(verify(isfinitept3, origin)))
+end
+#««2 Projection and lift
+function _project(p::OrthProjector, v)
+	T = promote_type(typeof(v[1]), typeof(v[2]), typeof(v[3]))
+	w = v - p.origin
+	return SA[T(wide_dot(p.v1, w)), T(wide_dot(p.v2, w))]
+end
+@inline _lift(p::OrthProjector, u) =
+	SVector{3}(ntuple(i->p.origin[i] + u[1]*p.v1[i] + u[2]*p.v2[i], Val(3)))
+#««2 Point cloud: use plane normal
+"""    plane_normal(points)
+The unit normal vector to the best fit plane (L²) through the points.
+Computes the eigenvector for the smallest eigenvalue
+of the covariance matrix; arbitrary sign.
+
+For collinear input, the returned vector is not unique."""
+function plane_normal(pts)
+	# we run multiple passes on this iterator, so must collect if needed:
+	raw = verify(all_are(isfinitept3), pts)
+	points = raw isa AbstractArray ? raw : collect(raw)
+	# now the length is known:
+	length(points) ≥ 3 || _throw_argerror("Needs at least three points")
+	a = first(points)
+	scale = maximum(p -> maximum(abs, p - a), points)
+	iszero(scale) && _throw_argerror("All points coincide")
+	scaling_factor = inv(scale)
+	renorm(p) = scaling_factor * (p - a)
+	center = sum(renorm, points) / length(points)
+	covariance = sum(points) do p
+		x, y, z = renorm(p) - center
+		SHermitianCompact(SA[x*x, x*y, x*z, y*y, y*z, z*z]) # v * v'
+	end
+	return Verified(isfinitept3, eigen(covariance).vectors[:,1])
+end
+@inline OrthProjector(points) =
+	OrthProjector(plane_normal(points), first(points))
 #»»1
-export main_axis, project2d, project1d
-export Projector, project, lift
-
 end # module
 
