@@ -5,15 +5,17 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 	G = BasicGeometry
 	V = BasicGeometry.Verification
 	T = Triangulation
+	P = Projectors
 	p = [SA[8., 1., 2.], SA[8., 3., 2.], SA[8., 3., 4.],
 		SA[8., 1., 4.], SA[8., 2., 3.], SA[8., 2., 2.]]
 	@test abs(first(V.unwrap(G.plane_normal(p)))) ≈ 1
 	labels = Int32[12, 21, 33, 41, 52, 65]
-	for s in (-1, 1)
+	for s in (SA[-1,0,0], SA[1,0,0])
 		tris = T.triangulate_convex_face(p; direction = s)
 		@test length(tris) == 5
 		@test Set(Iterators.flatten(tris)) == Set(1:6)
-		@test all(s * cross(p[j] - p[i], p[k] - p[i])[1] > 0 for (i, j, k) in tris)
+		@show tris
+		@test all(s[1] * cross(p[j] - p[i], p[k] - p[i])[1] > 0 for (i, j, k) in tris)
 		@test T.triangulate_convex_face(p; direction = s, label = labels) ==
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
@@ -23,7 +25,7 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 	# Non-convex L-shaped 3D face triangulation
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],
 		SA[1., 1., 5.], SA[1., 2., 5.], SA[0., 2., 5.]]
-	for fn in (T.triangulate_face_fast, T.triangulate_face_orth)
+	for fn in (T.triangulate_face_axis, T.triangulate_face_orth)
 		ftris = fn(l_face)
 		@test length(ftris) == 4
 		@test all(cross(l_face[j] - l_face[i], l_face[k] - l_face[i])[3] > 0 for (i, j, k) in ftris)
@@ -93,7 +95,7 @@ end
 	# Non-convex L-shaped 3D face (fast vs orth)
 	l_face = [SA[0., 0., 5.], SA[2., 0., 5.], SA[2., 1., 5.],
 		SA[1., 1., 5.], SA[1., 2., 5.], SA[0., 2., 5.]]
-	for fn in (T.triangulate_face_fast, T.triangulate_face_orth)
+	for fn in (T.triangulate_face_axis, T.triangulate_face_orth)
 		ftris = fn(l_face)
 		@test length(ftris) == 4
 		@test all(cross(l_face[j] - l_face[i], l_face[k] - l_face[i])[3] > 0 for (i, j, k) in ftris)

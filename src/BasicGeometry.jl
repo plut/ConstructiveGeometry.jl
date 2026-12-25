@@ -41,7 +41,7 @@ Exports widening bilinear operations: mul, dot, cross..."""
 module WideOps
 using FixedPointNumbers
 using StaticArrays
-export wide_mul, wide_div, wide_dot, wide_cross, wide_norm, wide_det2
+export wide_mul, wide_dot, wide_cross, wide_norm, wide_det2, round_div
 
 """    wide_mul(x, y)
 
@@ -89,9 +89,15 @@ Base.:+(::SZero, ::SZero) = Zero
 Base.:-(::SZero, a::Real) = -a
 Base.:-(a::Real, ::SZero) = a
 Base.:-(::SZero, ::SZero) = Zero
-Base.:*(::SZero, a::Real) = Zero
-Base.:*(a::Real, ::SZero) = Zero
+Base.:*(::SZero, ::Real) = Zero
+Base.:*(::Real, ::SZero) = Zero
 Base.:*(::SZero, ::SZero) = Zero
+import ..BasicGeometry: wide_mul, round_div
+wide_mul(::Real, ::SZero) = Zero
+wide_mul(::SZero, ::Real) = Zero
+wide_mul(::SZero, ::SZero) = Zero
+round_div(::SZero, ::Real) = Zero # assuming we checked denom ≠ 0 before!
+
 Base.zero(::Type{SZero}) = Zero
 Base.zero(::SZero) = Zero
 Base.iszero(::SZero) = true

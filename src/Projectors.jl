@@ -23,6 +23,7 @@ end
 const Vec3 = Union{AbstractVector{<:Real},NTuple{3,<:Real},Verified{typeof(isfinitept3)}}
 @inline (T::Type{<:AbstractProjector})(direction::Vec3,
 	origin= SA[Zero,Zero,Zero])= _projector(T, direction, origin)
+@inline (T::Type{<:AbstractProjector})(points) = _interpolate(T, points)
 
 # syntactic sugar: p(v) and inv(p)(u)
 @inline (p::AbstractProjector)(v) = project(p, v)
@@ -37,6 +38,7 @@ Base.inv(p::AbstractProjector) = FormalInv{typeof(p)}(p)
 #««1 Axis projector: `AxisProjector` type
 #««2 Axes
 module Axes
+export Axis
 """    Axis
 An `Enum` encoding one of the six basic directions ±{x,y,z}.
 Encoding uses bit tricks: -dir = dir ⊻ 1; abs(dir) = dir & 6; etc."""
@@ -78,7 +80,12 @@ defined via selecting coordinates (so not orthogonal),
 and optionally about the lift back to a certain plaine in 3d.
 
 Can be applied to any type by defining methods for `lift` and `project`.
-"""
+
+    AxisProjector(points)
+
+Computes a 2d axis projector which should approximately preserve
+the shape of the point cloud, eliminating the smallest extended dimension
+from the bounding-box of the points."""
 struct AxisProjector{T} <: AbstractProjector
 	axis::Axis
 	lift::NTuple{3,T}
@@ -117,11 +124,11 @@ as well as the projection."""
 	a1, a2, a3 = abs(v1), abs(v2), abs(v3)
 	d = wide_dot(dir, origin)
 	if a1 ≥ a2 && a1 ≥ a3
-		return _projector_sign(PosX, v1, v2, v3, d)
+		return _projector_sign(Axes.PosX, v1, v2, v3, d)
 	elseif a2 ≥ a3
-		return _projector_sign(PosY, v2, v3, v1, d)
+		return _projector_sign(Axes.PosY, v2, v3, v1, d)
 	else
-		return _projector_sign(PosZ, v3, v1, v2, d)
+		return _projector_sign(Axes.PosZ, v3, v1, v2, d)
 	end
 end
 #««2 `project`, `lift`
@@ -161,12 +168,7 @@ function min_axis(v)
 		return Axes.PosZ
 	end
 end
-"""    AxisProjector(points)
-
-Computes a 2d axis projector which should approximately preserve
-the shape of the point cloud, eliminating the smallest extended dimension
-from the bounding-box of the points."""
-function AxisProjector(points)
+function _interpolate(::Type{AxisProjector}, points)
 	points = verify(all_are(isfinitept3), points)
 	lo = hi = first(points)
 	for p in Iterators.drop(points, 1)
@@ -194,9 +196,9 @@ end
 	w = verify(isfinitept3, direction)
 	a = max_axis(w)
 	# compute k = max axis and u = (w ∧ eₖ):
-	if a in (PosX, NegX)
+	if a in (Axes.PosX, Axes.NegX)
 		u0 = SA[0, w[3], -w[2]]
-	elseif a in (PosY, NegY)
+	elseif a in (Axes.PosY, Axes.NegY)
 		u0 = SA[-w[3], 0, w[1]]
 	else
 		u0 = SA[w[2], -w[1], 0]
@@ -208,8 +210,9 @@ end
 end
 #««2 Projection and lift
 function _project(p::OrthProjector, v)
-	T = promote_type(typeof(v[1]), typeof(v[2]), typeof(v[3]))
-	w = v - p.origin
+	T = promote_type(typeof(v[1]), typeof(v[2]), typeof(v[3]),
+		typeof(p.v1[1]), typeof(p.origin[1]))
+	w = SVector{3,T}(v - p.origin)
 	return SA[T(wide_dot(p.v1, w)), T(wide_dot(p.v2, w))]
 end
 @inline _lift(p::OrthProjector, u) =
@@ -239,7 +242,7 @@ function plane_normal(pts)
 	end
 	return Verified(isfinitept3, eigen(covariance).vectors[:,1])
 end
-@inline OrthProjector(points) =
+@inline _interpolate(::Type{OrthProjector}, points) =
 	OrthProjector(plane_normal(points), first(points))
 #»»1
 end # module

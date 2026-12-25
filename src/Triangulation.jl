@@ -5,9 +5,8 @@ isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures
 module Triangulation
 using LinearAlgebra
 using ..EquivalenceStructures
-using ..BasicGeometry: min_axis, max_axis, orient2, 
-	canonicalize, segments_intersect, point_in_segment, twice_signed_area,
-	_throw_argerror
+using ..BasicGeometry: orient2, canonicalize, _throw_argerror,
+	segments_intersect, point_in_segment, twice_signed_area
 using ..BasicGeometry.Verification
 using ..Projectors
 using ..SpatialSorting: SpatialSorting, Box
@@ -251,28 +250,15 @@ function triangulate_quad(pts, proj, labels)
 	end
 	return nothing # nonconvex
 end
-@inline function _project_axis(points)
-	proj = axis_projector(points)
-	return Verified(all_are(isfinitept2), proj.(points))
-end
-@inline function _project_orth(points)
-	# compute the normal vector, and a corresponding direct orthogonal basis:
-	w = verify(isfinitept3, plane_normal(points))
-	k = argmax(abs, w); ek = SA[k==1, k==2, k==3]
-	u = normalize(cross(w, ek))
-	v = cross(w, u)
-	origin = first(points)
-	return Verified(all_are(isfinitept2),
-		[SA[dot(u, p - origin), dot(v, p - origin)] for p in points])
-end
-function _triangulate_face(face::AbstractVector, project;
-		labels::AbstractVector = UnitRange{Int32}(eachindex(face)))
+function _triangulate_face(::Type{P}, face::AbstractVector;
+		labels::AbstractVector = UnitRange{Int32}(eachindex(face))) where{P<:Projectors.AbstractProjector}
 	points = verify(all_are(isfinitept3), face)
 	n = length(points)
 	n < 3 && return NTuple{3,eltype(labels)}[]
 	n == 3 && return [(labels[1], labels[2], labels[3])]
 
-	loop = project(points)
+	proj = P(points)
+	loop = Verified(all_are(isfinitept2), proj.(points))
 	if n == 4
 		tris = triangulate_quad(points, loop, labels)
 		!isnothing(tris) && return tris
@@ -285,14 +271,14 @@ Triangulates a 3d loop, using fast projection (coordinate-elimination).
 
 See `triangulate_face_orth` for slower, but better quality."""
 triangulate_face_axis(face; kw...) =
-	_triangulate_face(face, _project_axis; kw...)
+	_triangulate_face(AxisProjector, face; kw...)
 """    triangulate_face_orth(face; labels)
 Triangulates a 3d loop, using orthogonal projection
 to the best-fit (L²) plane.
 
 See `triangulate_face_axis` for the faster, lower-quality version."""
 triangulate_face_orth(face; kw...) =
-	_triangulate_face(face, _project_orth; kw...)
+	_triangulate_face(OrthProjector, face; kw...)
 
 #««1 3d *convex* face triangulation. FIXME: where is it used?
 """    triangulate_convex_face(points; direction, label)
@@ -308,9 +294,9 @@ function triangulate_convex_face(pts; direction = nothing,
 	sizehint!(faces, length(points) - 2)
 	if isnothing(direction)
 		all(==(first(points)), points) && return faces
-		proj = Projector(plane_normal(points))
+		proj = OrthProjector(points)
 	else
-		proj = Projector(direction)
+		proj = AxisProjector(direction)
 	end
 
 	# compute deduplicated 2d projections of the points:
