@@ -63,7 +63,7 @@ barycenter(p1, p2, λ) = p2 + λ*(p1-p2) # λp1+(1-λ)p2
 	# = p1 + w2/(w1+w2)*(p2-p1)
 	den = w1 + w2
 	u = p2 .- p1
-	v = map(x -> oftype(x, wide_div(wide_mul(x, w2), den)), u) # w2/den * u
+	v = map(x -> oftype(x, round_div(wide_mul(x, w2), den)), u) # w2/den * u
 	return p1 .+ v
 end
 	
@@ -494,7 +494,7 @@ at the single vertex `a1` (with label `u1`).
 """
 function inter_touch(a1, u1, (b1, b2, b3), labels_b, normalB, ε)
 	X = IntersectionData{6, typeof(a1)}
-	proj = Projector(normalB)
+	proj = AxisProjector(normalB)
 	v1, v2, v3 = labels_b
 
 	pa1 = proj(a1)
@@ -537,7 +537,7 @@ Computes the intersection when the supporting plane of `B` cuts triangle `A`
 through vertex `a1` (`|da1| ≤ ε`) and the opposite edge `(a2, a3)`."""
 function inter_arrow((a1, a2, a3), (u1, u2, u3), (da1, da2, da3),
 		(b1, b2, b3), labels_b, normalB, ε)
-	proj = Projector(normalB, b1)
+	proj = AxisProjector(normalB, b1)
 	@assert abs(da1) ≤ plane_tolerance(normalB, ε)
 
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
@@ -553,7 +553,7 @@ end
 Computes the intersection when edge `(a2, a3)` (with labels `u2,u3`)
 lies on the supporting plane of `B`."""
 function inter_border((a2, a3), (u2, u3), (b1, b2, b3), labels_b, normalB, ε)
-	proj = Projector(normalB, b1)
+	proj = AxisProjector(normalB, b1)
 	(pa2, pa3, pb1, pb2, pb3) = proj.((a2, a3, b1, b2, b3))
 
 	it = inter_segment2_triangle2((pa2, pa3), (u2, u3),
@@ -564,7 +564,7 @@ end
 Computes intersection when both triangles are coplanar."""
 @inline function inter_coplanar((a1, a2, a3), labels_a, (b1, b2, b3),
 		labels_b, normalB, ε)
-	proj = Projector(normalB, b1)
+	proj = AxisProjector(normalB, b1)
 	(pa1, pa2, pa3, pb1, pb2, pb3) = proj.((a1, a2, a3, b1, b2, b3))
 	(u1, u2, u3) = labels_a
 	if orient2(pa1, pa2, pa3) < 0
