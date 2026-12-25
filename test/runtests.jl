@@ -10,6 +10,7 @@ include("equivalence.jl")
 include("treaps.jl")
 include("operators.jl")
 include("predicates.jl")
+include("projectors.jl")
 
 include("basic-geometry.jl")
 include("spatial.jl")
