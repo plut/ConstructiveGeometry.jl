@@ -193,8 +193,8 @@ struct OrthProjector{U,V} <: AbstractProjector
 		origin::StaticVector{3,V}) where{U,V} = new{U,V}(v1, v2, origin)
 end
 @inline function _projector(::Type{OrthProjector}, direction, origin)
-	w = verify(isfinitept3, direction)
-	a = max_axis(w)
+	w = SVector{3}(verify(isfinitept3, direction))
+	a = min_axis(abs.(w))
 	# compute k = max axis and u = (w ∧ eₖ):
 	if a in (Axes.PosX, Axes.NegX)
 		u0 = SA[0, w[3], -w[2]]

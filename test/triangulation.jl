@@ -14,7 +14,6 @@ isdefined(@__MODULE__, :Triangulation) || include("../src/Triangulation.jl")
 		tris = T.triangulate_convex_face(p; direction = s)
 		@test length(tris) == 5
 		@test Set(Iterators.flatten(tris)) == Set(1:6)
-		@show tris
 		@test all(s[1] * cross(p[j] - p[i], p[k] - p[i])[1] > 0 for (i, j, k) in tris)
 		@test T.triangulate_convex_face(p; direction = s, label = labels) ==
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
@@ -81,11 +80,11 @@ end
 	p = [SA[8., 1., 2.], SA[8., 3., 2.], SA[8., 3., 4.],
 		SA[8., 1., 4.], SA[8., 2., 3.], SA[8., 2., 2.]]
 	labels = Int32[12, 21, 33, 41, 52, 65]
-	for s in (-1, 1)
+	for s in (SA[-1,0,0], SA[1,0,0])
 		tris = T.triangulate_convex_face(p; direction = s)
 		@test length(tris) == 5
 		@test Set(Iterators.flatten(tris)) == Set(1:6)
-		@test all(s * cross(p[j] - p[i], p[k] - p[i])[1] > 0 for (i, j, k) in tris)
+		@test all(s[1] * cross(p[j] - p[i], p[k] - p[i])[1] > 0 for (i, j, k) in tris)
 		@test T.triangulate_convex_face(p; direction = s, label = labels) ==
 			[ntuple(k -> labels[t[k]], 3) for t in tris]
 	end
