@@ -54,10 +54,12 @@ Computes the product, widening the type if needed (for integer-based types)."""
 end
 @inline round_div(a::Integer, b::Integer) = div(a, b, RoundNearest)
 @inline round_div(a::AbstractFloat, b::AbstractFloat) = a / b
-@inline function round_div(a::Fixed{T,M}, b::Fixed{U,N}) where{T,U,M,N}
-	W = promote_type(T,U)
-	q = div(W(reinterpret(a)), W(reinterpret(b)), RoundNearest)
-	return reinterpret(Fixed{W,M-N},q)
+@inline function round_div(a::Fixed{X,M}, b::Fixed{Y,N}) where{X,Y,M,N}
+	Z = promote_type(X, Y); W = widen(Z)
+	offset = max(2N - M, 0)
+	L = offset + M - N # == max(N, M - N)
+	q = div(W(reinterpret(a)) << offset, W(reinterpret(b)), RoundNearest)
+	return reinterpret(Fixed{Z,L}, Z(q))
 end
 
 Base.@propagate_inbounds wide_det2(u, v) =

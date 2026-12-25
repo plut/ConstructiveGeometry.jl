@@ -7,7 +7,8 @@ isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 module Projectors
 using LinearAlgebra
 using StaticArrays
-using ..BasicGeometry: _throw_argerror
+using FixedPointNumbers
+using ..BasicGeometry: BasicGeometry, _throw_argerror
 using ..BasicGeometry.Verification
 using ..BasicGeometry.WideOps
 using ..BasicGeometry.StaticZero
@@ -31,13 +32,14 @@ Base.inv(p::AbstractProjector) = FormalInv{typeof(p)}(p)
 @inline (l::FormalInv{<:AbstractProjector})(u) = lift(l.x, u)
 
 @inline project(p::AbstractProjector, v) =
-	_project(p, SVector{3}(unwrap(verify(isfinitept3, v))))
+	_project(p, SVector{3}(verify(isfinitept3, v)))
 @inline lift(p::AbstractProjector, u) =
-	_lift(p, SVector{2}(unwrap(verify(isfinitept2, u))))
+	_lift(p, SVector{2}(verify(isfinitept2, u)))
 
 #««1 Axis projector: `AxisProjector` type
 #««2 Axes
 module Axes
+using ..BasicGeometry: _throw_argerror
 export Axis
 """    Axis
 An `Enum` encoding one of the six basic directions ±{x,y,z}.
@@ -51,7 +53,27 @@ Encoding uses bit tricks: -dir = dir ⊻ 1; abs(dir) = dir & 6; etc."""
 	NegZ = 5
 end
 Base.:-(a::Axis) = Axis(Integer(a) ⊻ 1)
+@inline _throw_badaxis(axis::Axis) =
+	_throw_argerror("axis must be ±{1,2,3}, got ", axis) # type stability
+function insert(axis::Axis, u1, u2, z)
+	axis == Axes.PosX && return (z, u1, u2)
+	axis == Axes.NegX && return (z, u2, u1)
+	axis == Axes.PosY && return (u2, z, u1)
+	axis == Axes.NegY && return (u1, z, u2)
+	axis == Axes.PosZ && return (u1, u2, z)
+	axis == Axes.NegZ && return (u2, u1, z)
+	_throw_badaxis(axis)
 end
+function select(axis::Axis, v1, v2, v3)
+	axis == Axes.PosX && return (v2, v3)
+	axis == Axes.NegX && return (v3, v2)
+	axis == Axes.PosY && return (v3, v1)
+	axis == Axes.NegY && return (v1, v3)
+	axis == Axes.PosZ && return (v1, v2)
+	axis == Axes.NegZ && return (v2, v1)
+	_throw_badaxis(axis)
+end
+end # module Axes
 using .Axes
 
 """    max_axis(direction)
@@ -97,12 +119,6 @@ end
 	q = inv(u1)
 	return AxisProjector(a, -u2*q, -u3*q, oftype(u1, d*q))
 end
-@inline function _projector_div(a::Axis, u1, u2, u3, d)
-	c2 = -round_div(u2, u1)
-	c3 = -round_div(u3, u1)
-	c0 = oftype(c2, round_div(d, u1))
-	return AxisProjector(a, c2, c3, c0)
-end
 @inline function _projector_sign(a::Axis, u1, u2, u3, d)
 	iszero(u1) && _throw_argerror("null normal: ", u1)
 	if u1 > 0
@@ -132,25 +148,12 @@ as well as the projection."""
 	end
 end
 #««2 `project`, `lift`
-function _project(p::AxisProjector, v)
-	p.axis == Axes.PosX && return SA[v[2], v[3]]
-	p.axis == Axes.NegX && return SA[v[3], v[2]]
-	p.axis == Axes.PosY && return SA[v[3], v[1]]
-	p.axis == Axes.NegY && return SA[v[1], v[3]]
-	p.axis == Axes.PosZ && return SA[v[1], v[2]]
-	p.axis == Axes.NegZ && return SA[v[2], v[1]]
-	_throw_argerror("axis must be ±{1,2,3}, got ", p.axis)
-end
+@inline _project(p::AxisProjector, v) =
+	SVector{2}(Axes.select(p.axis, v[1], v[2], v[3]))
 
-function _lift(p::AxisProjector, u)
-	z = p.lift[1]*u[1] + p.lift[2]*u[2] + p.lift[3]
-	p.axis == Axes.PosX && return SA[z, u[1], u[2]]
-	p.axis == Axes.NegX && return SA[z, u[2], u[1]]
-	p.axis == Axes.PosY && return SA[u[2], z, u[1]]
-	p.axis == Axes.NegY && return SA[u[1], z, u[2]]
-	p.axis == Axes.PosZ && return SA[u[1], u[2], z]
-	p.axis == Axes.NegZ && return SA[u[2], u[1], z]
-	_throw_argerror("unknown axis: ", p.axis) # type stability
+@inline function _lift(p::AxisProjector, u)
+	z = oftype(u[1], p.lift[1]*u[1] + p.lift[2]*u[2] + p.lift[3])
+	return SVector{3}(Axes.insert(p.axis, u[1], u[2], z))
 end
 
 #««2 Point cloud projection, using bounding box
@@ -180,6 +183,28 @@ function _interpolate(::Type{AxisProjector}, points)
 	return AxisProjector(axis, Zero, Zero, Zero)
 end
 
+#««1 Axis projector for exact types: `ExactAxisProjector`
+"""    ExactAxisProjector
+
+Methods for `AxisProjector` for exact types are deferred to this.
+Division by the denominator is done only at the end of each `lift`,
+preserving precision."""
+struct ExactAxisProjector{U,V,D} <: AbstractProjector
+	axis::Axis
+	u::U
+	v::NTuple{2,V}
+	denom::D
+end
+@inline _projector_div(a::Axis, v1::Union{Integer,Fixed}, v2, v3, d) =
+	ExactAxisProjector(a, d, (v2, v3), v1)
+@inline _project(p::ExactAxisProjector, v) =
+	SVector{2}(Axes.select(p.axis, v[1], v[2], v[3]))
+@inline function _lift(p::ExactAxisProjector, u)
+	num = p.u - wide_dot(p.v, u)
+	z = oftype(u[1], round_div(num, p.denom))
+	return SVector{3}(Axes.insert(p.axis, u[1], u[2], z))
+end
+	
 #««1 Orthogonal projector: `OrthProjector` type
 #««2 Type definition
 """    OrthProjector{U,V}
