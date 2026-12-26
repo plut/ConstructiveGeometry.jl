@@ -1,430 +1,468 @@
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
+isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
+"""    CornerTables
+
+Representation of triangular 3d meshes as corner tables.
+
+Exports: `CornerTable` type.
+Interface (not exported):
+ - `faces`, `points`: exports to a list of triangles.
+
+References:
+ - data structure: [Rossignac 2001](https://www.cc.gatech.edu/~jarek/papers/CornerTableSMI.pdf))
+ - non-manifold extensions: [Shin et al 2004](https://www.researchgate.net/profile/Hayong_Shin/publication/4070748_Efficient_topology_construction_from_triangle_soup/links/55efd5b408ae199d47c02cd2.pdf))
+"""
 module CornerTables
-# Tools««1
-# Named indices ««2
-# These are “strongly typed” integers, used to prevent confusion when
-# writing accessor functions for meshes.
-struct NamedIndex{S,T<:Signed}<:Integer i::T; end
-@inline int(i::NamedIndex) = i.i
-@inline Base.Integer(i::NamedIndex) = int(i)
-@inline (T::Type{<:Integer})(i::NamedIndex) = T(Integer(i))
-@inline NamedIndex{S,T}(i::NamedIndex{S,T}) where{S,T<:Signed}=
-	NamedIndex{S,T}(int(i))
-@inline NamedIndex{S}(x) where{S} = NamedIndex{S,typeof(x)}(x)
+using ..BasicGeometry: _throw_argerror
+using ..NamedIndices
 
-# @inline Base.convert(T::Type{<:NamedIndex},i::Integer) = T(i)
-@inline Base.iszero(x::NamedIndex) = iszero(int(x))
-@inline Base.zero(A::Type{NamedIndex{S,T}}) where{S,T} = A(zero(T))
-@inline Base.one(A::Type{NamedIndex{S,T}}) where{S,T} = A(one(T))
-@inline Base.zero(x::T) where{T<:NamedIndex} = zero(T)
-@inline Base.one(x::T) where{T<:NamedIndex} = one(T)
-for op in (:+, :-)
-	@eval @inline Base.$op(a::T,b::T) where{T<:NamedIndex} = T($op(int(a),int(b)))
-end
-for op in (:<, :(<=), :(==))
-	@eval @inline Base.$op(x::NamedIndex{S}, y::NamedIndex{S}) where{S} =
-		$op(int(x), int(y))
-end
-
-macro NamedIndex(name,S=name) quote
-	const $(esc(name)) = NamedIndex{$(QuoteNode(name))}
-	Base.show(io::IO, ::Type{<:$(esc(name))}) = print(io, $(string(name)))
-@inline Base.show(io::IO, i::NamedIndex{$(QuoteNode(name))}) =
-	print(io, $(QuoteNode(S)), int(i))
-end end
-
-# AbstractTriangulation ««1
+# For a mesh with `n` vertices, `c` connected components, and genus `g`,
+# we will find
+#  * 2n - 4c + 4g faces,
+#  * 6n - 12c + 12g half-edges,
+#  * 3n - 6c + 6g edges.
 # Nodes and edges ««2
-@NamedIndex Edge e
-@NamedIndex Cell c
-@NamedIndex Node n
 
-@inline next3(i::J) where{J<:Integer} = iszero(i%3) ? i-J(2) : i+J(1)
-@inline prev3(i::J) where{J<:Integer} = isone(i%3) ? i+J(2) : i-J(1)
-@inline next(e::Edge{J}) where{J} = Edge{J}(next3(int(e)))
-@inline prev(e::Edge{J}) where{J} = Edge{J}(prev3(int(e)))
+#««1 Data structure
+#««2 Type definition: named indices and `CornerTable`
+@NamedIndex Vertex v
+@NamedIndex Corner c
+@NamedIndex Fan k
+@NamedIndex Face f
+@NamedIndex Side s
+# Consider this alternate naming scheme:
+#  @NamedIndex Edge e
+#  @NamedIndex Cell c
+#  @NamedIndex Node n
 
-@inline node(e::Edge{J}) where{J} = Node{J}(fld1(int(e), 3))
-@inline side(q::Node{J}, i) where{J} = Edge{J}(3*int(q)-3+i)
-@inline sides(q::Node{J}) where{J} = let a=J(3)*int(q)
-	Edge(a-J(2)):Edge(a); end
-# Data type««2
-abstract type AbstractTriangulation{J} end
-# Objects of this type must define the following methods:
-#  - triangulation() - returning a CornerTable, or something with the
-for f in (:tail, :tail!, :opposite, :opposite!, :anyedge, :anyedge!,
-	:nnodes, :nnodes!, :nedges, :ncells, :ncells!)
-	@eval @inline $f(t::AbstractTriangulation, args...;kwargs...) =
-		$f(triangulation(t), args...;kwargs...)
+"""    ismultiple(corner)
+
+By convention, opposite corners are stored as:
+ * 0, for an open (border) edge;
+ * `-c`, for a multiple edge;
+ * `c`, for a simple edge (i.e. when `opposite(opposite(c)) == c`)."""
+@inline ismultiple(c::Corner) = Integer(c) < 0
+@inline issimple(c::Corner) = Integer(c) > 0
+
+@inline isisolated(k::Fan) = iszero(Integer(k))
+
+@inline function face_side(c::Corner)
+	n = Integer(c)
+	q, r = fldmod1(n, oftype(n, 3))
+	return Face(q), Side(r)
+end
+@inline function Face(c::Corner)
+	n = Integer(c)
+	return Face(fld1(n, oftype(n, 3)))
+end
+@inline function Corner(f::Face, s::Side)
+	q, r = Integer(f), Integer(s)
+	return Corner(oftype(q, 3) * (q - one(q)) + r)
 end
 
-# Methods ««2
-@inline head(t::AbstractTriangulation, e::Edge) = tail(t, opposite(t, e))
-@inline tail!(t::AbstractTriangulation, l::Pair{<:Edge, <:Cell}...) =
-	for (e,s) in l; tail!(t, e, s); end
-@inline opposites!(t::AbstractTriangulation, l::Pair{<:Edge,<:Edge}...) =
-	for(e1, e2) in l; opposite!(t, e1, e2); opposite!(t, e2, e1); end
-@inline anyedge!(t::AbstractTriangulation, l::Pair{<:Cell, <:Edge}...) =
-	for (s,e) in l; anyedge!(t, s, e); end
-@inline edgesfrom!(t::AbstractTriangulation, l::Pair{<:Cell, <:Edge}...) =
-	for(s,e) in l; anyedge!(t, s, e); tail!(t, e, s); end
+"""    next(corner)
 
-@inline left(t::AbstractTriangulation, e::Edge) = tail(t, prev(e))
-@inline right(t::AbstractTriangulation, e::Edge) = left(t, opposite(t, e))
-# @inline right(t::AbstractTriangulation, e::Edge) = tail(t, next(e))
-# @inline left(t::AbstractTriangulation, e::Edge) = tail(t, prev(e))
-# @inline base(t::AbstractTriangulation, e::Edge) = (left(t,e),right(t,e))
-# `after`, `before`: next/previous edges with same tail
-# @inline after(t::AbstractTriangulation, e::Edge) = next(opposite(t, next(e)))
-# @inline before(t::AbstractTriangulation, e::Edge) = prev(opposite(t, prev(e)))
-@inline after(t::AbstractTriangulation, e::Edge) = opposite(t, prev(e))
-@inline before(t::AbstractTriangulation, e::Edge) = next(opposite(t, e))
+Implicit storage. Cycles mod 3: 1→2→3→1, etc."""
+@inline function next(c::Corner)
+	n = Integer(c)
+	return Corner(oftype(n, iszero(n % 3) ? n - 2 : n + 1))
+end
+@inline function prev(c::Corner)
+	n = Integer(c)
+	return Corner(oftype(n, isone(n % 3) ? n + 2 : n - 1))
+end
+	
 
-@inline cell(t::AbstractTriangulation, q::Node, i) = tail(t, side(q,i))
-@inline triangle(t::AbstractTriangulation, q::Node) =
-	(cell(t,q,1), cell(t,q,2), cell(t,q,3))
-@inline lastcell(t::AbstractTriangulation) = Cell(ncells(t))
-@inline eachcell(t::AbstractTriangulation) = Base.OneTo(lastcell(t))
-@inline lastnode(t::AbstractTriangulation) = Node(nnodes(t))
-@inline eachnode(t::AbstractTriangulation) = Base.OneTo(lastnode(t))
-@inline lastedge(t::AbstractTriangulation) = Edge(nedges(t))
-@inline eachedge(t::AbstractTriangulation) = Base.OneTo(lastedge(t))
-@inline alltriangles(t::AbstractTriangulation) =
-	(triangle(t,q) for q in eachnode(t))
-@inline adjnode(t::AbstractTriangulation, q::Node, i) =
-	node(opposite(t, side(q, i)))
-@inline adjnodes(t::AbstractTriangulation, q::Node) =
-	(adjnode(t,q,1), adjnode(t,q,2), adjnode(t,q,3))
+"""    CornerTable{J}
 
-@inline function newnodes!(t::AbstractTriangulation{J}, k) where{J}
-	n = nnodes(t)
-	nnodes!(t, n+k)
-	return Node(J(n+1)):Node(J(n+k))
-end
-@inline function newcells!(t::AbstractTriangulation{J}, k) where{J}
-	n = ncells(t)
-	ncells!(t, n+k)
-	return Cell(J(n+1)):Cell(J(n+k))
-end
+An enlarged corner table, storing the following data:
+ - per vertex: its geometric site, and the index of any fan at this vertex;
+ - per corner: the index of its opposite corner, and of the containing fan;
+ - per fan: the index of the first edge, next fan, and the attached vertex.
+ - per face: attribute data
 
-# Iterators ««2
-struct ATIterator{S,X,J,T,A<:AbstractTriangulation}
-	# S is an identifier
-	# X is the return type
-	# J is the index type
-	# A, T are field types
-	table::A
-	start::T
-	@inline ATIterator{S,X}(t::A, s::T) where{S,X,J,T,A<:AbstractTriangulation{J}}=
-		new{S,X,J,T,A}(t,s)
-end
-@inline Base.eltype(::ATIterator{S,X}) where{S,X} = X
-@inline Base.keys(g::Base.Generator{<:ATIterator}) = g.iter
-@inline Base.keys(g::Base.Generator{<:Base.Generator{<:ATIterator}}) =
-	g.iter.iter
-@inline Base.IteratorSize(::ATIterator) = Base.SizeUnknown()
-@inline Base.iterate(it::ATIterator) = (it.start, it.start)
-@inline function Base.iterate(it::ATIterator, s)
-	s = next(it, it.table, s)
-	stop(it, it.table, s) && return nothing
-	return (s, s)
-end
-@inline stop(it::ATIterator,_,e) = (e==it.start)
+Sign conventions:
+ - opposite edge < 0 signals a multiple edge (chained circularly).
 """
-    star(cornertable, cell)
+struct CornerTable{J<:Signed,P,A}
+	# per vertex:
+	site::Vector{P} # → geometry
+	anyfan::Vector{Fan{J}}
+	# per corner:
+	opposite::Vector{Corner{J}}
+	fan::Vector{Fan{J}}
+	# per fan:
+	nextfan::Vector{Fan{J}}
+	firstcorner::Vector{Corner{J}}
+	vertex::Vector{Vertex{J}}
+	# TODO. attribute per face, possibly indexing into a global attr table.
+	attr::Vector{A}
+end
 
-Iterates all edges sharing the same tail cell.
-"""
-@inline star(t::AbstractTriangulation{J}, e::Edge) where{J} =
-	ATIterator{star,Edge{J}}(t, e)
-@inline star(t::AbstractTriangulation, c::Cell) = star(t, anyedge(t,c))
-@inline next(::ATIterator{star}, t, e) = after(t, e)
+@inline indextype(::Type{<:CornerTable{J}}) where{J} = J
+@inline indextype(::CornerTable{J}) where{J} = J
+@inline pointtype(::Type{<:CornerTable{J,P}}) where{J,P} = P
+@inline pointtype(::CornerTable{J,P}) where{J,P} = P
 
-# same as `star`, but in reverse order:
-@inline revstar(t::AbstractTriangulation{J}, e::Edge) where{J} =
-	ATIterator{revstar,Edge{J}}(t, e)
-@inline revstar(t::AbstractTriangulation, c::Cell) = revstar(t, anyedge(t,c))
-@inline next(::ATIterator{revstar},t,e) = before(t,e)
+#««2 Storage
+@inline nvertices(t::CornerTable) = indextype(t)(length(t.site))
+@inline function nvertices!(t::CornerTable, n)
+	m = indextype(t)(n)
+	resize!(t.site, m)
+	resize!(t.anyfan, m)
+	return t
+end
+@inline ncorners(t::CornerTable) = indextype(t)(length(t.opposite))
+@inline nfaces(t::CornerTable) = indextype(t)(length(t.attr))
+@inline function nfaces!(t::CornerTable, n)
+	f = indextype(t)(n)
+	m = oftype(f, 3)*f
+	resize!(t.opposite, m)
+	resize!(t.fan, m)
+	resize!(t.attr, f)
+	return t
+end
+@inline nfans(t::CornerTable) = indextype(t)(length(t.nextfan))
+@inline function nfans!(t::CornerTable, n)
+	m = indextype(t)(n)
+	resize!(t.nextfan, m)
+	resize!(t.firstcorner, m)
+	resize!(t.vertex, m)
+	return t
+end
 
-@inline Base.reverse(it::ATIterator{star,T}) where{T} =
-	ATIterator{revstar,T}(it.table, it.start)
-@inline Base.reverse(it::ATIterator{revstar,T}) where{T} =
-	ATIterator{star,T}(it.table, it.start)
-function findedge(t::AbstractTriangulation, c1::Cell, c2::Cell)
-	for e in star(t, c1)
-		head(t, e) == c2 && return e
+#««2 Accessors
+@inline site(t::CornerTable, v::Vertex) = t.site[Integer(v)]
+@inline site!(t::CornerTable, v::Vertex, x) = t.site[Integer(v)] = x
+@inline anyfan(t::CornerTable, v::Vertex) = t.anyfan[Integer(v)]
+@inline anyfan!(t::CornerTable, v::Vertex, x) = t.anyfan[Integer(v)] = x
+
+@inline opposite(t::CornerTable, c::Corner) = t.opposite[Integer(c)]
+@inline opposite!(t::CornerTable, c::Corner, x) = t.opposite[Integer(c)] = x
+@inline fan(t::CornerTable, c::Corner) = t.fan[Integer(c)]
+@inline fan!(t::CornerTable, c::Corner, x) = t.fan[Integer(c)] = x
+
+@inline nextfan(t::CornerTable, k::Fan) = t.nextfan[Integer(k)]
+@inline nextfan!(t::CornerTable, k::Fan, x) = t.nextfan[Integer(k)] = x
+@inline firstcorner(t::CornerTable, k::Fan) = t.firstcorner[Integer(k)]
+@inline firstcorner!(t::CornerTable, k::Fan, x) = t.firstcorner[Integer(k)] = x
+@inline vertex(t::CornerTable, k::Fan) = t.vertex[Integer(k)]
+@inline vertex!(t::CornerTable, k::Fan, x) = t.vertex[Integer(k)] = x
+
+"""    pushfan!(t, corner, vertex)
+
+Appends a fan (starting at `corner`, containing `vertex`),
+and returns its `Fan` index."""
+@inline function pushfan!(t::CornerTable, c::Corner, v::Vertex)
+	push!(t.firstcorner, c)
+	push!(t.vertex, v)
+	k1 = Fan(indextype(t)(length(t.vertex))) # our new fan
+	k0 = anyfan(t, v) # previous fan here, if any.
+	if isisolated(k0) # no previous fan; we link k1 → k1
+		push!(t.nextfan, k1)
+		anyfan!(t, v, k1)
+	else # there was a previous k1; we insert k0 after k1
+		push!(t.nextfan, nextfan(t, k0))
+		nextfan!(t, k0, k1)
 	end
-	return nothing
+	return k1
 end
 
-"""
-    ring(cornertable, cell)
-
-Iterates all edges left-adjacent to the indicated cell.
-Equivalent to next.(star(...)).
-"""
-@inline ring(t::AbstractTriangulation{J}, e::Edge) where{J} =
-	ATIterator{ring,Edge{J}}(t, next(e))
-@inline ring(t::AbstractTriangulation, c::Cell) = ring(t, anyedge(t, c))
-@inline next(::ATIterator{ring}, t, e) = prev(opposite(t, e))
-"""
-   neighbours(cornertable, cell)
-
-Iterates all cells adjacent to the indicated cell.
-Equivalent to right.(ring(...)).
-"""
-@inline neighbours(t::AbstractTriangulation{J}, c::Cell) where{J} =
-	(tail(t, x) for x in ring(t, anyedge(t, c)))
-
-# Elementary modifications ««2
-"""
-    split!(triangulation, edge)
-
-Splits an edge in two, creating two new triangles.
-Returns (newtriangle1, newtriangle2, newcell).
-"""
-function split!(t::AbstractTriangulation, e::Edge)
-	o = opposite(t, e)
-	c1, c2, cl, cr = tail(t, e), tail(t, o),
-		tail(t, prev(e)), tail(t, prev(o))
-	(c3,) = newcells!(t, 1)
-# 	c3 = pushpoint!(t, (point(t, c1)+point(t, c2))/2)
-	x, y = newnodes!(t, 2)
-	opposites!(t, side(x,1) => side(y,1),
-		side(x,2) => opposite(t, next(e)), side(x,3) => next(e),
-		side(y,2) => prev(o), side(y,3) => opposite(t, prev(o)))
-	tail!(t, o=>c3, next(e)=>c3,
-		side(x,1) => c3, side(x,2) => c2, side(x,3) => cl,
-		side(y,1) => c2, side(y,2) => c3, side(y,3) => cr)
-	anyedge!(t, c2=>side(y,1), c3=>o)
-	return (x, y, c3)
+"an iterator over the star of a fan"
+struct StarIterator{T,J}
+	table::T
+	start::Corner{J}
 end
-"""
-    flip!(triangulation, edge)
-
-Flips the quadrilateral delimited by `edge` and its opposite.
-Returns the two edges replacing `next(edge)`, `prev(edge)`.
-"""
-function flip!(v::AbstractTriangulation, e::Edge)#««
-	#      ,'l`.                ,'l`.
-	#  op,'p   n`.on        op,'  |  `.on
-	#  ,'    e    `.        ,'no  |  p `.
-	# t-------------h   ⇒  t     o|e     h
-	#  `.    o    ,'        `.po  |   n,'
-	# ono`.     ,'opo      ono`.  |  ,'opo
-	#      `.r,'                `.r,'
-	n, p, o = next(e), prev(e), opposite(v, e)
-	no, po = next(o), prev(o)
-	on, op, ono, opo = opposite(v, n), opposite(v, p),
-		opposite(v, no), opposite(v, po)
-	t, h, l, r = tail(v, e), tail(v, n), tail(v, p), tail(v, po)
-	opposites!(v, n=>opo, p=>on, no=>op, po=>ono)
-	tail!(v, e=>l, n=>r, p=>h, o=>r, no=>l, po=>t)
-	anyedge!(v, t=>po, h=>p, l=>e, r=>o)
-
-	return (p, no)
-	# slightly more efficient, but more confusing, version:
-# 	# we leave (n ↔ on) and (no ↔ ono) edges unchanged:
-# 	opposites!(x, p=>po, e=>opo, o=>op) # (n↔on), (no↔ono) unchanged
-# 	tail!(x, e=>r, o=>l, po=>r) # (n↔h), (p↔l), (no↔t) unchanged
-# 	anyedge!(x, t=>no, h=>n, l=>o, r=>e)
-# 	return (po, e)
-end#»»
-"""
-    insert!(triangulation, node, cell)
-
-Inserts a new cell by splitting the given node.
-Returns the three edges forming the `ring` of the new cell
-(i.e. having this cell to their left).
-"""
-function Base.insert!(v::AbstractTriangulation, q::Node, c::Cell)#««
-	e, n, p = sides(q) # e and its opposite edge are unchanged
-	on, op = opposite(v, n), opposite(v, p)
-	t, h, l = tail(v, e), tail(v, n), tail(v, p)
-	q1, q2 = newnodes!(v, 2)
-	e1, n1, p1 = sides(q1)
-	e2, n2, p2 = sides(q2)
-	# rearrange in the following way:
-	#                     ╱ | ╲
-	#                    ╱  |  ╲
-	#                   ╱ p2| e1╲
-	#     l     =>   op╱e2  |n1  ╲on
-	#  on╱ ╲          ╱     |     ╲
-	#   ╱p  ╲op      ╱  n2.-c`-.p1 ╲
-	#  ╱    n╲      ╱  .-'p   n `-. ╲
-	# ╱   e   ╲    ╱.-'    e       `-╲ 
-	#t—————————h   ——————————————————
-	opposites!(v, e1=>on, e2=>op, n=>p1, n1=>p2, n2=>p)
-	tail!(v, p=>c, e1=>h, n1=>l, p1=>c, e2=>l, n2=>t, p2=>c)
-	anyedge!(v, c=>p, h=>e1, l=>e2)
-	return (e, e1, e2)
-end#»»
-"swap cell indices for those two cells."
-function swapcells!(t::AbstractTriangulation, c1::Cell, c2::Cell)#««
-	c1 == c2 && return
-	for e in star(t, c1); tail!(t, e, c2); end
-	for e in star(t, c2); tail!(t, e, c1); end
-	e1 = anyedge(t, c1)
-	anyedge!(t, c1, anyedge(t, c2))
-	anyedge!(t, c2, e1)
-end#»»
-"moves cell c1 to (undefined) position c2, overwriting c2 in the process"
-function movecell!(t::AbstractTriangulation, c1::Cell, c2::Cell)#««
-	c1 == c2 && return
-	for e in star(t, c1); tail!(t, e, c2); end
-	anyedge!(t, c2, anyedge(t, c1))
-end#»»
-"swaps two nodes in the triangulation"
-function swapnodes!(t::AbstractTriangulation, q1::Node, q2::Node)#««
-	q1 == q2 && return
-	e1,n1,p1 = sides(q1)
-	e2,n2,p2 = sides(q2)
-	oc1,on1,op1 = opposite(t,e1), opposite(t,n1), opposite(t,p1)
-	oc2,on2,op2 = opposite(t,e2), opposite(t,n2), opposite(t,p2)
-	sc1,sn1,sp1 = tail(t,e1), tail(t,n1), tail(t,p1)
-	sc2,sn2,sp2 = tail(t,e2), tail(t,n2), tail(t,p2)
-	dc = typeof(e1)(3*(int(q2)-int(q1)))
-	for (x,y) in (e2=>oc1, n2=>on1, p2=>op1, e1=>oc2, n1=>on2, p1=>op2)
-		q = node(y)
-		(q == q1) && (y+= dc); (q == q2) && (y-= dc)
-		opposites!(t, x=>y)
-# 	opposites!(t, e2=>oc1, n2=>on1, p2=>op1, e1=>oc2, n1=>on2, p1=>op2)
-	end
-	edgesfrom!(t, sc1=>e2, sn1=>n2, sp1=>p2, sc2=>e1, sn2=>n1, sp2=>p1)
-end#»»
-
-# CornerTable««1
-# Data type ««2
-
-"""
-    CornerTable - generic table for a triangulation (or its dual).
-
-The triangulation is represented as corners.
-Each corner uniquely represents a corner of one of the triangles
-around a given site.
-
-The table contains the following:
- - nodes (triangles of three consecutive corners in the table),
- - cells (duals of nodes, made of adjacent corners)
-
-The triangulation has nodes as faces and cells as vertices;
-the opposite of a corner is pictured as <corner | opposite >.
-The dual Voronoi diagram has nodes as vertices and cells as faces;
-here a corner represents a half-edge from one node to another.
-
-This structure contains only combinatorial information.
-Geometric information, when needed, is passed as a separate array of points.
-"""
-struct CornerTable{J <: Integer} <: AbstractTriangulation{J}
-	# corner ≈ 6V, cell ≈ 2V
-	# total ≈ 14V
-	opposite::Vector{J} # corner->corner
-	tail::Vector{J}     # corner->cell
-	anyedge::Vector{J}# cell -> corner
+@inline Base.IteratorSize(::Type{<:StarIterator}) = Base.SizeUnknown()
+@inline Base.iterate(s::StarIterator) = (s.start, s.start)
+@inline function Base.iterate(s::StarIterator, c)
+	c_op = opposite(s.table, next(c))
+	!issimple(c_op) && return nothing
+	c1 = next(c_op)
+	c1 == s.start && return nothing
+	return c1, c1
 end
+"""    star(t, corner)
 
-@inline CornerTable{J}(::UndefInitializer, ncells::Integer) where{J} =
-	CornerTable{J}(J[], J[], zeros(J, ncells))
-@inline CornerTable{J}() where{J} = CornerTable{J}(undef, 0)
-@inline triangulation(t::CornerTable) = t
+Iterates over the star of a fan."""
+@inline star(t::CornerTable, c::Corner) = StarIterator(t, c)
 
-# Accessors ««2
-# Edge functions ««3
-@inline tail(t::CornerTable, e::Edge) = Cell(t.tail[int(e)])
-@inline tail!(t::CornerTable, e::Edge, c::Cell) = t.tail[int(e)] = int(c)
+#««2 Simple walking algorithms
+"""    opposites!(t, corners)
 
-@inline opposite(t::CornerTable, e::Edge) = Edge(t.opposite[int(e)])
-@inline opposite!(t::CornerTable, e::Edge, x::Edge) =
-	t.opposite[int(e)] = int(x)
-
-# Node functions ««3
-@inline nedges(t::CornerTable{J}) where{J} = J(length(t.opposite))
-@inline nnodes(t::CornerTable{J}) where{J} = nedges(t) ÷ J(3)
-@inline nnodes!(t::CornerTable, n) = 
-	(resize!(t.opposite, 3n); resize!(t.tail, 3n); t)
-
-# Cell functions ««3
-@inline anyedge(t::CornerTable, c::Cell) = Edge(t.anyedge[int(c)])
-@inline anyedge!(t::CornerTable, c::Cell, e::Edge) =
-	t.anyedge[int(c)] = int(e)
-@inline ncells(t::CornerTable{J}) where{J} = J(length(t.anyedge))
-@inline ncells!(t::CornerTable, n) = resize!(t.anyedge, n)
-
-# Constructor from triangle list ««2
-function CornerTable{J}(triangles) where{J}
-	nf = length(triangles); nc = 3nf
-	nv = 0
-	vlist = sizehint!(J[], nc)
-	olist = Vector{J}(undef, nc)
-	for q in triangles, v in q[1:3]
-		(v > nv) && (nv = v)
-		push!(vlist, v)
-	end
-	clist = Vector{J}(undef, nv)
-	# edgeto[v] = list of all edges pointing to `v`
-	edgeto = [ sizehint!(J[], 6) for _ in 1:nv ]
-	for (e, v) in pairs(vlist)
-		clist[v] = e
-		push!(edgeto[v], prev3(e))
-	end
-	for (e, v1) in pairs(vlist)
-		v2 = vlist[next3(e)]
-		for o in edgeto[v1]
-			vlist[o] == v2 || continue
-			olist[e], olist[o] = o, e
-		end
-	end
-	return CornerTable{J}(olist, vlist, clist)
-end
-
-# Displaying & debugging ««1
-"finds the lex smallest cyclic permutation of 3 cells"
-@inline reorder((a,b,c)::NTuple{3,Cell}) =
-	(a < b) ? ((a < c) ? (a,b,c) : (c,a,b)) :
-		(b < c) ? (b,c,a) : (c,a,b)
-"returns a canonically sorted list of all triangles of this triangulation."
-@inline canonical_triangles(t::AbstractTriangulation{I}) where{I} =
-	NTuple{3,I}.(sort(reorder.(alltriangles(t))))
-function Base.show(io::IO, M::MIME"text/plain", t::AbstractTriangulation)
-	println(io, "\e[33;1m", nnodes(t), " nodes:\e[m")
-	for q in eachnode(t); show(io, M, (t, q)); println(io); end
-	println(io, "\e[31;1m", ncells(t), " cells:\e[m")
-	for c in eachcell(t); show(io, M, (t, c)); println(io); end
-end
-
-function Base.show(io::IO, M::MIME"text/plain",
-	(t,q)::Tuple{AbstractTriangulation,Node})
-	print(io, "\e[33m", q, triangle(t,q), "\e[m ", s)
-	for i in (1,2,3)
-		e = side(q, i); o = opposite(t, e); oo = opposite(t,o)
-		oo ≠ e && println(io, "  \e[31;7m opposite($o) = $oo, should be $e\e[m")
-		e1 = next(e); t1 = tail(t, e1); to = tail(t, o)
-		t1 ≠ to && println(io, "  \e[31;7m tail($o) = $to, should be $t1\e[m")
-	end
-end
-function Base.show(io::IO, M::MIME"text/plain",
-	(t,c)::Tuple{AbstractTriangulation,Cell})
-	print(io, "\e[31m star(", c, ")\e[m:");
-	if iszero(anyedge(t, c))
-		print(io, " <undefined>")
+Link together the list of `corners`, depending on its length:
+ - for a single corner, mark it as a border;
+ - for a corner pair, make a simple edge;
+ - for at least 3 corners, make a multiple edge.
+TODO: add an optional matching iterator on vertices for reporting
+reversed edges.
+"""
+function opposites!(t, corners)
+	c1 = first(corners)
+	if length(corners) == 1 # isolated edge!
+		opposite!(t, c1, zero(c1))
 		return
 	end
-	for e in star(t, c)
-		print(io, " ", e, "→", head(t,e))
+	cn = last(corners)
+	if length(corners) == 2
+		opposite!(t, c1, cn)
+		opposite!(t, cn, c1)
+		return
 	end
-	for e in star(t,c)
-		c1 = tail(t, e)
-		c1 ≠ c && println(io, "  \e[31;7m tail($e) = $c1, should be $c\e[m")
+	c = c1
+	for c2 in Iterators.drop(corners, 1)
+		opposite!(t, c, -c2)
+		c = c2
 	end
-	flush(io)
+	opposite!(t, cn, -c1)
 end
+
+"""    fan_start(t, corner)
+
+If the fan containing `corner` is closed, returns `(corner, true)`.
+Otherwise, returns its first corner and `false`."""
+@inline function fan_start(t::CornerTable, c0::Corner)
+	c = c0
+	# walk *backwards* along the fan to find its first corner:
+	while true
+		c_op = opposite(t, prev(c))
+		!issimple(c_op) && return c, false
+		c = prev(c_op)
+		c == c0 && return c, true
+	end
+end
+#««1 Building a fan table
+#««2 Initialization
+"""    init_fantable
+
+Initializes a fan table, filling only the non-combinatorial info,
+that is, the list of sites and attributes."""
+@inline function init_fantable(::Type{CornerTable{J,P,A}}, points, nf,
+		attrs = Iterators.repeated(nothing)) where{J<:Signed, P, A}
+	nv = J(length(points))
+	nc = oftype(nf, 3)*nf
+	return CornerTable{J,P,A}(
+		collect(P, points), # site
+		fill(Fan(J(0)), nv), # anyfan
+		Vector{Corner{J}}(undef, nc), # opposite
+		fill(Fan(J(0)), nc), # fan
+		Fan{J}[], # nextfan
+		Corner{J}[], # firstcorner
+		Vertex{J}[], # vertex
+		collect(A, Iterators.take(attrs, nf)))
+end
+
+"""    for_canon_edges(faces) do (vmin, vmax, reversed, j) ... end
+
+Iterates the provided function  over all canonicalized edges
+of the set of faces.
+
+For each edge, `f` is called with inputs: `vmin` = its minimal vertex,
+`vmax` = its maximal vertex, `reversed::Bool` = where these swapped?,
+`j` = corner index."""
+@inline function for_canon_edges(f, faces)
+	j = 0
+	@inbounds for (v1, v2, v3) in faces
+		if v2 ≥ v3
+			f(v3, v2, true, j+=1)
+			if v1 ≥ v3
+				f(v3, v1, false, j+=1)
+				if v1 ≥ v2 # 123
+					f(v2, v1, true, j+=1)
+				else # 213
+					f(v1, v2, false, j+=1)
+				end
+			else # 231
+				f(v1, v3, true, j+=1)
+				f(v1, v2, false, j+=1)
+			end
+		else
+			f(v2, v3, false, j+=1)
+			if v1 ≥ v3 # 132
+				f(v3, v1, false, j+=1)
+				f(v2, v1, true, j+=1)
+			else
+				f(v1, v3, true, j+=1)
+				if v1 ≥ v2
+					f(v2, v1, true, j+=1)
+				else
+					f(v1, v2, false, j+=1)
+				end
+			end
+		end
+	end
+end
+
+@inline collect_faces(::Type{J},
+	faces::AbstractVector{NTuple{3,J}}) where{J<:Integer} = faces
+@inline collect_faces(::Type{J}, faces) where{J} =
+	collect_faces(J, collect(NTuple{3,J}, faces))
+
+#««2 Edge-sorting algorithm
+# for two Int32, we pack in a single Int64, for simpler sorting:
+@inline edge_key(u::Int32, v::Int32) =
+	UInt64(UInt32(u)) << 32 | UInt64(UInt32(v))
+# TODO: is it a good idea to use the same trick for (Int64,Int64)->Int128?
+@inline edge_key(u::Integer, v::Integer) = (u, v)
+
+"""    canon_edge_keys(faces)
+
+Sorted list of canonical edges of all faces."""
+@inline function canon_edge_keys(::Type{J},
+		faces::AbstractVector{NTuple{3,J}}) where{J<:Integer}
+	nf = length(faces)
+	v0 = zero(J)
+	edges = sizehint!(typeof(edge_key(v0, v0))[], 3*nf)
+	for_canon_edges(faces) do vmin, vmax, _, _
+		push!(edges, edge_key(vmin, vmax))
+	end
+	return edges
+end
+
+"""    ConstantRuns
+
+An iterator over the constant runs of a vector."""
+struct ConstantRuns{F,V<:AbstractVector}
+	f::F
+	v::V
+end
+Base.IteratorSize(::Type{<:ConstantRuns}) = Base.SizeUnknown()
+Base.eltype(::Type{<:ConstantRuns}) = UnitRange{Int}
+
+@inline function Base.iterate(cr::ConstantRuns, i::Int = firstindex(cr.v))
+	n = lastindex(cr.v)
+	i > n && return nothing
+	@inbounds begin
+		x = cr.f(cr.v[i])
+		j = i
+		while j < n && cr.f(cr.v[j+1]) == x
+			j+= 1
+		end
+		return (i:j, j+1)
+	end
+end
+"""    constant_runs(v; by=f)
+
+Iterates over the constant runs of indices of `v`, as ranges."""
+@inline constant_runs(v; by=identity) = ConstantRuns(by, v)
+@inline constant_runs(v, perm::AbstractVector{<:Integer}; kw...) =
+	constant_runs(@view(v[perm]); kw...)
+
+"""    connect_edges!(t, points, faces, [attrs])
+
+Assuming `points` are geometric sites,
+`faces` are deduplicated triples of indices into `points`,
+and `attrs` is an iterator aligned with `faces`,
+returns the built `CornerTable`.
+
+Uses a global sort of all canonicalized vertices.
+"""
+function connect_edges_edgesort!(t::CornerTable{J}, faces) where{J}
+	# Step 1: sort edges by vertex pair
+	faces = collect_faces(J, faces)
+	edges = canon_edge_keys(J, faces)
+	perm = sortperm(edges)
+	# Step 2: identify matched edges, building edge connectivity
+	for range in constant_runs(edges, perm)
+		opposites!(t, (Corner(J(perm[j])) for j in range))
+	end
+	# Step 3: build fans
+	return attach_vertices!(t, faces)
+end
+
+#««2 Vertex-sorting algorithm
+function connect_edges_vertexsort!(t::CornerTable{J}, faces) where{J}
+	nv, nc = nvertices(t), ncorners(t)
+	nv == 0 && return t
+	faces = collect_faces(J, faces)
+
+	# Step 1: count number of edges attached to each min-vertex
+	edgecount = zeros(J, nv)
+	for_canon_edges(faces) do vmin, _, _, _
+		edgecount[vmin]+= one(J)
+	end
+	cumsum!(edgecount, edgecount)
+	# Step 2: group all the destination (max) vertices and corner indices
+	# by min-vertex
+	dest = Vector{Vertex{J}}(undef, nc)
+	corner = Vector{Corner{J}}(undef, nc)
+	# `cursor` maps a vmin vertex to the index in the above arrays
+	# at which we can start writing:
+	cursor = similar(edgecount)
+	cursor[1] = zero(J); @view(cursor[2:end]).= @view(edgecount[1:end-1])
+	for_canon_edges(faces) do vmin, vmax, rev, j
+		i = (cursor[vmin]+= one(J))
+		dest[i] = Vertex(rev ? -vmax : vmax)
+		corner[i] = Corner(J(j))
+	end
+
+	# Step 3: for each min-vertex, sort the view of max-vertices
+	perm = sizehint!(Int[], 16)
+	imin = 1
+	for (vmin, imax) in pairs(edgecount)
+		vmin_range = imin:imax
+		vmin_dest = @view(dest[vmin_range])
+		vmin_corner = @view(corner[vmin_range])
+		
+		resize!(perm, length(vmin_range))
+		sortperm!(perm, vmin_dest; by=abs)
+		# group by runs of edges all pointing to the same destination:
+		for run in constant_runs(@view(vmin_dest[perm]); by=abs)
+			opposites!(t, @view(vmin_corner[@view(perm[run])]))
+		end
+		imin = imax+1
+	end
+	return attach_vertices!(t, faces)
+end
+#««2 Attaching vertices
+"""    attach_vertices!(t, vertices)
+
+Given a partially-built corner table `t`, where the per-corner data
+and `site` are built, and a flat vector of vertices in the same order
+as the corners, attach the vertices to the table (by creating
+the per-fan data). Returns the table.
+"""
+@inline attach_vertices!(t::CornerTable{J}, 
+		faces::AbstractVector{NTuple{3,J}}) where{J} =
+	attach_vertices!(t, reinterpret(Vertex{J}, faces))
+function attach_vertices!(t::CornerTable{J},
+		vertices::AbstractVector{Vertex{J}}) where{J}
+	for c0 in map(Corner{J}, 1:ncorners(t))
+		isisolated(fan(t, c0)) || continue
+		first_corner, closedfan = fan_start(t, c0)
+		# at this point, either we walked a complete closed fan,
+		# or first_c is the first corner of the fan
+		v = vertices[Integer(c0)]
+		k = pushfan!(t, closedfan ? first_corner : -first_corner, v)
+
+		# mark all the corners in this fan as belonging to it
+		for c in star(t, first_corner)
+			fan!(t, c, k)
+		end
+	end
+	return t
+end
+#««2 API methods
+@inline function CornerTable{J,P,A}(points, faces,
+		attrs = Iterators.repeated(nothing);
+		method = :vertex) where{J,P,A}
+	faces = collect_faces(J, faces)
+	t = init_fantable(CornerTable{J,P,A}, points, length(faces), attrs)
+	if method == :vertex
+		return connect_edges_vertexsort!(t, faces)
+	elseif method == :edge
+		return connect_edges_edgesort!(t, faces)
+	end
+	_throw_argerror("Unknown edge connect method: '", method, "'")
+end
+@inline CornerTable{J,P}(points, faces,
+		attrs = Iterators.repeated(nothing); kw...) where{J,P} =
+	CornerTable{J,P,eltype(attrs)}(points, faces, attrs; kw...)
+@inline CornerTable{J}(points, faces, attrs = Iterators.repeated(nothing);
+	kw...) where{J} = CornerTable{J,eltype(points)}(points, faces, attrs; kw...)
+@inline CornerTable(points, faces, attrs = Iterators.repeated(nothing);
+	kw...) = CornerTable{Int32}(points, faces, attrs; kw...)
+#««1 End
 #»»1
-export AbstractTriangulation, CornerTable, Edge, Cell, Node, int
-export tail, tail!, head, opposite, opposite!, anyedge, anyedge!
-export nedges, nnodes, nnodes!, ncells, ncells!, opposites!, edgesfrom!
-export next, prev, node, side, sides
-export right, left, after, before, cell, triangle
-export lastcell, eachcell, lastnode, eachnode, lastedge, eachedge
-export alltriangles, adjnode, adjnodes, newnodes!
-export star, ring, flip!
-export swapcells!, movecell!, swapnodes!
 end

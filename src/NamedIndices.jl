@@ -10,8 +10,11 @@ export NamedIndex, @NamedIndex, AbstractKeyedVector, KeyedVector
 
 An integer with a role and storage type `T`.
 Two indices coincide when both their roles and values agree.
-Use `@NamedIndex` to declare such a new type."""
-struct NamedIndex{R,T<:Integer} <: Integer
+Use `@NamedIndex` to declare such a new type.
+
+"""
+struct NamedIndex{R,T<:Integer}
+	# DO NOT SUBTYPE <:Integer WITH THIS; THIS SLOWS DOWN COMPILATION (A LOT)
 	i::T
 	@inline NamedIndex{R,T}(i::Union{Signed,Unsigned,Bool}) where{R,T} =
 		new{R,T}(i)
@@ -36,12 +39,14 @@ end
 @inline Base.:(==)(::Integer, ::NamedIndex) = false
 @inline Base.hash(a::NamedIndex, h::UInt) = hash(Integer(a), hash(role(a), h))
 # `Real` types use `<` to implement `isless`:
-@inline Base.:<(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
-	Integer(a)< Integer(b)
+@inline Base.isless(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
+	isless(Integer(a), Integer(b))
 @inline Base.iszero(a::NamedIndex) = iszero(Integer(a))
 @inline Base.isone(a::NamedIndex) = isone(Integer(a))
 @inline Base.zero(N::Type{NamedIndex{R,T}}) where{R,T} = N(zero(T))
+@inline Base.zero(n::NamedIndex) = zero(typeof(n))
 @inline Base.one(N::Type{NamedIndex{R,T}}) where{R,T} = N(one(T))
+@inline Base.one(n::NamedIndex) = one(typeof(n))
 @inline Base.:+(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
 	NamedIndex{R}(Integer(a)+Integer(b))
 # used for indexing into UnitRanges, and for incrementing:
@@ -49,8 +54,10 @@ end
 	NamedIndex{R}(Integer(a) + n)
 @inline Base.:-(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
 	NamedIndex{R}(Integer(a)-Integer(b))
-@inline Base.:-(a::NamedIndex{R}, n::Signed) where {R} =
-	NamedIndex{R}(Integer(a) - n)
+#  @inline Base.:-(a::NamedIndex{R}, n::Signed) where {R} =
+#  	NamedIndex{R}(Integer(a) - n)
+@inline Base.:-(a::NamedIndex{R}) where{R} = NamedIndex{R}(-Integer(a))
+@inline Base.abs(a::NamedIndex{R}) where{R} = NamedIndex{R}(abs(Integer(a)))
 
 @inline Base.typemax(::Type{NamedIndex{R, T}}) where {R, T} =
 	NamedIndex{R, T}(typemax(T))

@@ -4,6 +4,7 @@
   3c31e0c: last commit before libigl
   fe992e7: first changes in CornerTables.jl
   5580a84: implementation plan
+  6f69: all tests now pass on elementary primitives; starting CornerTables again
 # Optimization
  * pré-allouer la pile sur la pile pour les intersections d'arbres
 # 1d paths
