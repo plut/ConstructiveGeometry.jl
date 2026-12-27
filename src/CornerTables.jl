@@ -1,13 +1,15 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
+# FIXME: see 41b9106 for basic ops (Co
 """    CornerTables
 
-Representation of triangular 3d meshes as corner tables.
-
 Exports: `CornerTable` type.
-Interface (not exported):
- - `faces`, `points`: exports to a list of triangles.
+
+Representation of triangular meshes as corner tables.
+This module implements only the combinatorial (topological) operations.
+For the geometric operations, see `TriangularMeshes`.
+
 
 References:
  - data structure: [Rossignac 2001](https://www.cc.gatech.edu/~jarek/papers/CornerTableSMI.pdf))
@@ -16,6 +18,7 @@ References:
 module CornerTables
 using ..BasicGeometry: _throw_argerror
 using ..NamedIndices
+using ..EquivalenceStructures: constant_runs
 
 # For a mesh with `n` vertices, `c` connected components, and genus `g`,
 # we will find
@@ -243,7 +246,7 @@ Otherwise, returns its first corner and `false`."""
 		c == c0 && return c, true
 	end
 end
-#««1 Building a fan table
+#««1 Building a corner table
 #««2 Initialization
 """    init_fantable
 
@@ -330,35 +333,6 @@ Sorted list of canonical edges of all faces."""
 	end
 	return edges
 end
-
-"""    ConstantRuns
-
-An iterator over the constant runs of a vector."""
-struct ConstantRuns{F,V<:AbstractVector}
-	f::F
-	v::V
-end
-Base.IteratorSize(::Type{<:ConstantRuns}) = Base.SizeUnknown()
-Base.eltype(::Type{<:ConstantRuns}) = UnitRange{Int}
-
-@inline function Base.iterate(cr::ConstantRuns, i::Int = firstindex(cr.v))
-	n = lastindex(cr.v)
-	i > n && return nothing
-	@inbounds begin
-		x = cr.f(cr.v[i])
-		j = i
-		while j < n && cr.f(cr.v[j+1]) == x
-			j+= 1
-		end
-		return (i:j, j+1)
-	end
-end
-"""    constant_runs(v; by=f)
-
-Iterates over the constant runs of indices of `v`, as ranges."""
-@inline constant_runs(v; by=identity) = ConstantRuns(by, v)
-@inline constant_runs(v, perm::AbstractVector{<:Integer}; kw...) =
-	constant_runs(@view(v[perm]); kw...)
 
 """    connect_edges!(t, points, faces, [attrs])
 
@@ -521,6 +495,7 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	end
 	return out
 end
+#««2 Vertex deduplication
 #««1 End
 #»»1
 end

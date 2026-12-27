@@ -9,27 +9,8 @@ using StaticArrays
 using FixedPointNumbers
 
 #««1 Ad-hoc types
-#««2 misc.: uniquesort, canonicalize
 @noinline _throw_argerror(etc...) = throw(ArgumentError(string(etc...)))
 @noinline _throw_dimmismatch(etc...) = throw(DimensionMismatch(string(etc...)))
-"""    uniquesort!(list; by=identity)
-
-Equivalent to unique!(sort!(list))."""
-function uniquesort!(list; by=identity)
-	sort!(list; by)
-	isempty(list) && return list
-	start = firstindex(list)
-	previous = by(list[start])
-	@inbounds for j in (start+1):lastindex(list)
-		current = by(list[j])
-		isequal(current, previous) && continue
-		# start a new section:
-		start+= 1
-		list[start] = list[j]
-		previous = current
-	end
-	return resize!(list, start + 1 - firstindex(list))
-end
 # was `coordkey`, `pointkey`
 @inline canonicalize(x::Real) = iszero(x) ? zero(x) : x
 @inline canonicalize(v::StaticVector) = canonicalize.(v)
@@ -77,7 +58,7 @@ end # module WideOps
 using .WideOps
 #««2 SZero
 module StaticZero
-export Zero
+export Zero,SZero
 """    SZero
 
 Type of a statically zero value."""

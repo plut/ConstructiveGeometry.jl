@@ -21,5 +21,6 @@ include("snap-rounding.jl")
 #  include("clipper-offsets.jl")
 #  include("shapes.jl")
 include("triangle-intersections.jl")
+include("corner-tables.jl")
 
 # vim: noet ts=2 fmr=««,»»

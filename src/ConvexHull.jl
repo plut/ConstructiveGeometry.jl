@@ -1,4 +1,5 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
 isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 module ConvexHull
 using LinearAlgebra
@@ -7,9 +8,9 @@ using StaticArrays
 import Polyhedra; const PH = Polyhedra # for convex hull
 import GLPK
 
+using ..BasicGeometry: verify, all_are, isfinitept2, det2, canonicalize, orient2
+using ..EquivalenceStructures: uniquesort!
 using ..Projectors
-using ..BasicGeometry: verify, all_are, isfinitept2, det2, uniquesort!,
-	canonicalize, orient2
 # using MiniQhull
 
 # `Polyhedra` interface««1

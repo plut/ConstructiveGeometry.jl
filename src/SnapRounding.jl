@@ -4,8 +4,8 @@ isdefined(@__MODULE__, :SpatialSorting) || include("SpatialSorting.jl")
 module SnapRounding
 using StaticArrays
 using FixedPointNumbers
-using ..EquivalenceStructures
-using ..BasicGeometry: det2, orient2, uniquesort!, PowerOfTwo
+using ..EquivalenceStructures: EquivalenceStructures, uniquesort!
+using ..BasicGeometry: det2, orient2, PowerOfTwo
 using ..BasicGeometry.WideOps
 using ..SpatialSorting: Box, intersections
 
