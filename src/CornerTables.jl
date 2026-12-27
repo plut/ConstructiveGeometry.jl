@@ -1,6 +1,7 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
 isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
+isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
 # FIXME: see 41b9106 for basic ops (Co
 """    CornerTables
 
@@ -18,7 +19,7 @@ References:
 module CornerTables
 using ..BasicGeometry: _throw_argerror
 using ..NamedIndices
-using ..EquivalenceStructures: constant_runs
+using ..EquivalenceStructures: EquivalenceStructures, constant_runs
 
 # For a mesh with `n` vertices, `c` connected components, and genus `g`,
 # we will find
@@ -160,9 +161,12 @@ end
 @inline nextfan(t::CornerTable, k::Fan) = t.nextfan[Integer(k)]
 @inline nextfan!(t::CornerTable, k::Fan, x) = t.nextfan[Integer(k)] = x
 @inline firstcorner(t::CornerTable, k::Fan) = t.firstcorner[Integer(k)]
-@inline firstcorner!(t::CornerTable, k::Fan, x) = t.firstcorner[Integer(k)] = x
+@inline firstcorner!(t::CornerTable, k::Fan, x) =
+	t.firstcorner[Integer(k)] = x
 @inline vertex(t::CornerTable, k::Fan) = t.vertex[Integer(k)]
 @inline vertex!(t::CornerTable, k::Fan, x) = t.vertex[Integer(k)] = x
+
+@inline apex(t::CornerTable, c::Corner) = vertex(t, fan(t, c))
 
 """    pushfan!(t, corner, vertex)
 
@@ -182,25 +186,6 @@ and returns its `Fan` index."""
 	end
 	return k1
 end
-
-"an iterator over the star of a fan"
-struct StarIterator{T,J}
-	table::T
-	start::Corner{J}
-end
-@inline Base.IteratorSize(::Type{<:StarIterator}) = Base.SizeUnknown()
-@inline Base.iterate(s::StarIterator) = (s.start, next(s.start))
-@inline function Base.iterate(s::StarIterator, c)
-	c_op = opposite(s.table, c)
-	!issimple(c_op) && return nothing
-	c1, c2 = next_prev(c_op)
-	c1 == s.start && return nothing
-	return c1, c2
-end
-"""    star(t, corner)
-
-Iterates over the star of a fan."""
-@inline star(t::CornerTable, c::Corner) = StarIterator(t, c)
 
 #««2 Simple walking algorithms
 """    opposites!(t, corners)
@@ -246,6 +231,26 @@ Otherwise, returns its first corner and `false`."""
 		c == c0 && return c, true
 	end
 end
+#««2 Star iterator
+"an iterator over the star of a fan"
+struct StarIterator{T,J}
+	table::T
+	start::Corner{J}
+end
+@inline Base.IteratorSize(::Type{<:StarIterator}) = Base.SizeUnknown()
+@inline Base.iterate(s::StarIterator) = (s.start, next(s.start))
+@inline function Base.iterate(s::StarIterator, c)
+	c_op = opposite(s.table, c)
+	!issimple(c_op) && return nothing
+	c1, c2 = next_prev(c_op)
+	c1 == s.start && return nothing
+	return c1, c2
+end
+"""    star(t, corner)
+
+Iterates over the star of a fan."""
+@inline star(t::CornerTable, c::Corner) = StarIterator(t, c)
+
 #««1 Building a corner table
 #««2 Initialization
 """    init_fantable
@@ -496,6 +501,69 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	return out
 end
 #««2 Vertex deduplication
+@inline _select(::Nothing, _) = nothing
+@inline _select(a::AbstractVector, range) = a[range]
+# handle the `(source=..., sourceface=...)`
+@inline _select(a::NamedTuple, range) = map(x->_select(x, range), a)
+"""    merge_vertices!(t, relation)
+
+Given a `relation` (iterator over pairs of vertex indices),
+merges all equivalent indices (over the symmetric, transitive closure),
+in time O(V + F), using a `UnionFind` structure."""
+function merge_vertices!(t::CornerTable{J}, relation) where{J}
+	# using the `UnionFind` structure, compute the vertex collapse:
+	nv, vmap = EquivalenceStructures.try_quotient_map(J,
+		nvertices(t), relation)
+	# shortcut: if `relation` merged nothing, we can skip.
+	isnothing(vmap) && return (t, nothing)
+
+	# reassign `t.site`.
+	# root (kept) indices appear in increasing order; i.e., a new root
+	# index will always be equal to the cursor.
+	cursor = one(J)
+	for (u, v) in pairs(vmap)
+		v ≠ cursor && continue # not a root; this was already mapped
+		cursor ≠ u && (t.site[cursor] = t.site[u]) 
+		cursor+= 1
+	end
+	nvertices!(t, nv)
+	fill!(t.anyfan, Fan(zero(J)))
+
+	# scan faces, finding collapsing faces (those where vmap sends any two
+	# vertices to the same index).
+	# store the new faces in `newfaces`, and the map from new face index to
+	# old face index in `fmap_inv`.
+	newfaces = sizehint!(NTuple{3,J}[], nfaces(t))
+	fmap_inv = sizehint!(J[], nfaces(t))
+	c = 1
+	for f in 1:nfaces(t)
+		v1 = vmap[Integer(apex(t, Corner(c)))]
+		c+= 1
+		v2 = vmap[Integer(apex(t, Corner(c)))]
+		c+= 1
+		v3 = vmap[Integer(apex(t, Corner(c)))]
+		c+= 1
+		(v1 == v2 || v2 == v3 || v3 == v1) && continue
+		push!(newfaces, (v1, v2, v3))
+		push!(fmap_inv, J(f))
+	end
+
+	# For fans, nastier things may happen: several fans can merge if their
+	# vertices do! We instead rebuild from the list of triangles.
+	nf = length(newfaces)
+	nfaces!(t, nf)
+	fill!(t.fan, Fan(zero(J))) # not reset to [], so we refill with 0
+	nfans!(t, 0)
+
+	connect_edges_vertexsort!(t, newfaces)
+	attr = _select(t.attr, fmap_inv)
+	if attr === t.attr
+		return t, vmap
+	else
+		return typeof(t)(t.site, t.anyfan, t.opposite, t.fan,
+			t.nextfan, t.firstcorner, t.vertex, attr), vmap
+	end
+end
 #««1 End
 #»»1
 end

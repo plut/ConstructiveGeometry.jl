@@ -97,3 +97,48 @@ const CT = CornerTables
 	k5 = CT.anyfan(t_cat, CT.Vertex{Int32}(5))
 	@test length(collect(CT.star(t_cat, abs(CT.firstcorner(t_cat, k5))))) == 2
 end
+@testset "merge_vertices! (sewing, pinch vertex, and face collapse)" begin
+	pts = [
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.],
+		SA[1., 0., 0.], SA[0., 1., 0.], SA[1., 1., 0.],
+	]
+	# 1. Two disjoint triangles sewn along shared diagonal (2, 3) == (4, 5)
+	t1 = CT.CornerTable(pts[1:3], [(1, 2, 3)])
+	t2 = CT.CornerTable(pts[4:6], [(2, 1, 3)]) # vertices (4, 5, 6) in cat -> edge (5, 4) opposite (2, 3)
+	t_cat = cat(t1, t2)
+
+	# No-op merge returns `(t_cat, nothing)`
+	t_same, vmap_none = CT.merge_vertices!(t_cat, Tuple{Int,Int}[])
+	@test t_same === t_cat
+	@test isnothing(vmap_none)
+
+	# Merge (2, 4) and (3, 5): 6 vertices -> 4 vertices, 2 faces sewn into a manifold quad
+	t_sewn, vmap = CT.merge_vertices!(t_cat, [(2, 4), (3, 5)])
+	@test vmap == Int32[1, 2, 3, 2, 3, 4]
+	@test CT.nvertices(t_sewn) == 4
+	@test CT.nfaces(t_sewn) == 2
+	@test CT.nfans(t_sewn) == 4
+	@test t_sewn.site == [SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.], SA[1., 1., 0.]]
+	@test t_sewn.attr.source == Int32[1, 2]
+	# Interior diagonal corners (c1 opposite (2,3) in f1, c6 opposite (3,2) in f2) are now simple twins!
+	@test CT.opposite(t_sewn, CT.Corner{Int32}(1)) == CT.Corner{Int32}(6)
+	@test CT.opposite(t_sewn, CT.Corner{Int32}(6)) == CT.Corner{Int32}(1)
+
+	# 2. Pinch vertex: two triangles sharing only 1 vertex (1 == 4) -> 1 vertex with 2 open fans
+	t_pinch, vmap_p = CT.merge_vertices!(cat(t1, t2), [(1, 4)])
+	@test vmap_p == Int32[1, 2, 3, 1, 4, 5]
+	@test CT.nvertices(t_pinch) == 5
+	@test CT.nfans(t_pinch) == 6
+	k_a = CT.anyfan(t_pinch, CT.Vertex{Int32}(1))
+	k_b = CT.nextfan(t_pinch, k_a)
+	@test k_a != k_b
+	@test CT.nextfan(t_pinch, k_b) == k_a
+
+	# 3. Degenerate face collapse: merging two vertices of a face drops that face & updates attr
+	t_col, vmap_c = CT.merge_vertices!(cat(t1, t2), [(1, 2)])
+	@test vmap_c == Int32[1, 1, 2, 3, 4, 5]
+	@test CT.nvertices(t_col) == 5
+	@test CT.nfaces(t_col) == 1
+	@test t_col.attr.source == Int32[2]
+	@test t_col.attr.sourceface == Int32[1]
+end
