@@ -23,7 +23,6 @@ using ..NamedIndices
 #  * 6n - 12c + 12g half-edges,
 #  * 3n - 6c + 6g edges.
 # Nodes and edges ««2
-
 #««1 Data structure
 #««2 Type definition: named indices and `CornerTable`
 @NamedIndex Vertex v
@@ -60,20 +59,27 @@ end
 	q, r = Integer(f), Integer(s)
 	return Corner(oftype(q, 3) * (q - one(q)) + r)
 end
-
 """    next(corner)
 
 Implicit storage. Cycles mod 3: 1→2→3→1, etc."""
 @inline function next(c::Corner)
-	n = Integer(c)
-	return Corner(oftype(n, iszero(n % 3) ? n - 2 : n + 1))
+	m = Integer(c)
+	return Corner(oftype(m, iszero(m % 3) ? m - 2 : m + 1))
 end
 @inline function prev(c::Corner)
-	n = Integer(c)
-	return Corner(oftype(n, isone(n % 3) ? n + 2 : n - 1))
+	m = Integer(c)
+	return Corner(oftype(m, isone(m % 3) ? m + 2 : m - 1))
 end
-	
+"""    next_prev(corner)
 
+Computes both `next` and `prev` in a single operation."""
+@inline function next_prev(c::Corner)
+	m = Integer(c)
+	r = m % 3
+	n = iszero(r) ? m - 2 : m + 1
+	p = isone(r) ? m + 2 : m - 1
+	return Corner(oftype(m, n)), Corner(oftype(m, p))
+end
 """    CornerTable{J}
 
 An enlarged corner table, storing the following data:
@@ -97,7 +103,7 @@ struct CornerTable{J<:Signed,P,A}
 	firstcorner::Vector{Corner{J}}
 	vertex::Vector{Vertex{J}}
 	# TODO. attribute per face, possibly indexing into a global attr table.
-	attr::Vector{A}
+	attr::A
 end
 
 @inline indextype(::Type{<:CornerTable{J}}) where{J} = J
@@ -105,6 +111,12 @@ end
 @inline pointtype(::Type{<:CornerTable{J,P}}) where{J,P} = P
 @inline pointtype(::CornerTable{J,P}) where{J,P} = P
 
+@inline CornerTable{J,P}(::UndefInitializer, nv, nf, nk, attr) where{J,P} =
+	CornerTable{J,P,typeof(attr)}(
+		Vector{P}(undef, nv), Vector{Fan{J}}(undef, nv),
+		Vector{Corner{J}}(undef, 3nf), Vector{Fan{J}}(undef, 3nf),
+		Vector{Fan{J}}(undef, nk), Vector{Corner{J}}(undef, nk),
+			Vector{Vertex{J}}(undef, nk), attr)
 #««2 Storage
 @inline nvertices(t::CornerTable) = indextype(t)(length(t.site))
 @inline function nvertices!(t::CornerTable, n)
@@ -114,13 +126,12 @@ end
 	return t
 end
 @inline ncorners(t::CornerTable) = indextype(t)(length(t.opposite))
-@inline nfaces(t::CornerTable) = indextype(t)(length(t.attr))
+@inline nfaces(t::CornerTable) = indextype(t)(fld(length(t.opposite), 3))
 @inline function nfaces!(t::CornerTable, n)
 	f = indextype(t)(n)
 	m = oftype(f, 3)*f
 	resize!(t.opposite, m)
 	resize!(t.fan, m)
-	resize!(t.attr, f)
 	return t
 end
 @inline nfans(t::CornerTable) = indextype(t)(length(t.nextfan))
@@ -175,13 +186,13 @@ struct StarIterator{T,J}
 	start::Corner{J}
 end
 @inline Base.IteratorSize(::Type{<:StarIterator}) = Base.SizeUnknown()
-@inline Base.iterate(s::StarIterator) = (s.start, s.start)
+@inline Base.iterate(s::StarIterator) = (s.start, next(s.start))
 @inline function Base.iterate(s::StarIterator, c)
-	c_op = opposite(s.table, next(c))
+	c_op = opposite(s.table, c)
 	!issimple(c_op) && return nothing
-	c1 = next(c_op)
+	c1, c2 = next_prev(c_op)
 	c1 == s.start && return nothing
-	return c1, c1
+	return c1, c2
 end
 """    star(t, corner)
 
@@ -238,11 +249,11 @@ end
 
 Initializes a fan table, filling only the non-combinatorial info,
 that is, the list of sites and attributes."""
-@inline function init_fantable(::Type{CornerTable{J,P,A}}, points, nf,
-		attrs = Iterators.repeated(nothing)) where{J<:Signed, P, A}
-	nv = J(length(points))
-	nc = oftype(nf, 3)*nf
-	return CornerTable{J,P,A}(
+@inline function init_fantable(::Type{CornerTable{J,P}}, points, nf,
+		attrs = nothing) where{J<:Signed, P}
+	nv = length(points)
+	nc = 3nf
+	return CornerTable{J,P,typeof(attrs)}(
 		collect(P, points), # site
 		fill(Fan(J(0)), nv), # anyfan
 		Vector{Corner{J}}(undef, nc), # opposite
@@ -250,7 +261,7 @@ that is, the list of sites and attributes."""
 		Fan{J}[], # nextfan
 		Corner{J}[], # firstcorner
 		Vertex{J}[], # vertex
-		collect(A, Iterators.take(attrs, nf)))
+		attrs)
 end
 
 """    for_canon_edges(faces) do (vmin, vmax, reversed, j) ... end
@@ -444,11 +455,10 @@ function attach_vertices!(t::CornerTable{J},
 	return t
 end
 #««2 API methods
-@inline function CornerTable{J,P,A}(points, faces,
-		attrs = Iterators.repeated(nothing);
-		method = :vertex) where{J,P,A}
+@inline function CornerTable{J,P}(points, faces, attrs = nothing;
+		method = :vertex) where{J,P}
 	faces = collect_faces(J, faces)
-	t = init_fantable(CornerTable{J,P,A}, points, length(faces), attrs)
+	t = init_fantable(CornerTable{J,P}, points, length(faces), attrs)
 	if method == :vertex
 		return connect_edges_vertexsort!(t, faces)
 	elseif method == :edge
@@ -456,13 +466,61 @@ end
 	end
 	_throw_argerror("Unknown edge connect method: '", method, "'")
 end
-@inline CornerTable{J,P}(points, faces,
-		attrs = Iterators.repeated(nothing); kw...) where{J,P} =
-	CornerTable{J,P,eltype(attrs)}(points, faces, attrs; kw...)
-@inline CornerTable{J}(points, faces, attrs = Iterators.repeated(nothing);
-	kw...) where{J} = CornerTable{J,eltype(points)}(points, faces, attrs; kw...)
-@inline CornerTable(points, faces, attrs = Iterators.repeated(nothing);
-	kw...) = CornerTable{Int32}(points, faces, attrs; kw...)
+@inline CornerTable{J}(points, faces, attrs = nothing; kw...) where{J} =
+	CornerTable{J,eltype(points)}(points, faces, attrs; kw...)
+@inline CornerTable(points, faces, attrs = nothing; kw...) =
+	CornerTable{Int32}(points, faces, attrs; kw...)
+#««1 Corefinement
+#««2 Concatenation
+function Base.cat(tables::CornerTable{J,P}...) where{J,P}
+	out_v = sum(nvertices(t) for t in tables)
+	out_f = sum(nfaces(t) for t in tables)
+	out_k = sum(nfans(t) for t in tables)
+
+	out = CornerTable{J,P}(undef, out_v, out_f, out_k,
+		(source = Vector{J}(undef, out_f), sourceface = Vector{J}(undef, out_f)))
+
+	offset_v = 0
+	offset_c = 0
+	offset_k = 0
+	offset_f = 0
+	for (idx, t) in enumerate(tables)
+		tv, tc, tf, tk = nvertices(t), ncorners(t), nfaces(t), nfans(t)
+		@inbounds copyto!(out.site, 1+offset_v, t.site, 1, tv)
+		@inbounds for i in 1:tv
+			k = Integer(t.anyfan[i])
+			out.anyfan[offset_v+i] = Fan(J(iszero(k) ? 0 : offset_k + k))
+		end
+		@inbounds @simd for i in 1:tc
+			c = Integer(t.opposite[i])
+			out.opposite[offset_c+i] = Corner(J(iszero(c) ? 0 :
+				c < 0 ? c - offset_c : c + offset_c))
+		end
+		@inbounds @view(out.fan[offset_c+1:offset_c+tc]).=
+			t.fan .+ Ref(Fan(J(offset_k)))
+		@inbounds @simd for i in 1:tk
+			k = Integer(t.nextfan[i])
+			out.nextfan[offset_k+i] = Fan(J(iszero(k) ? 0 : k + offset_k))
+		end
+		@inbounds @simd for i in 1:tk
+			c = Integer(t.firstcorner[i])
+			# TODO: is c + copysign(offset_k, c) as efficient?
+			out.firstcorner[offset_k+i] = Corner(J(c < 0 ? c - offset_c :
+				c + offset_c))
+		end
+		@inbounds @view(out.vertex[offset_k+1:offset_k+tk]) .=
+			t.vertex .+ Ref(Vertex(J(offset_v)))
+		@inbounds @view(out.attr.source[offset_f+1:offset_f+tf]).= J(idx)
+		# isn't there some `collect!` method?
+		@inbounds copyto!(out.attr.sourceface, offset_f+1, J(1):J(tf), 1, tf)
+
+		offset_v+= tv
+		offset_c+= tc
+		offset_k+= tk
+		offset_f+= tf
+	end
+	return out
+end
 #««1 End
 #»»1
 end

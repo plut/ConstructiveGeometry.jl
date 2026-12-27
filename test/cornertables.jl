@@ -2,7 +2,7 @@ using Test, StaticArrays
 isdefined(Main, :CornerTables) || include(joinpath(@__DIR__, "..", "src", "CornerTables.jl"))
 const CT = CornerTables
 
-@testset "CornerTable construction (:vertex vs :edge)" begin
+@testset "CornerTable construction (:vertex vs :edge) & cat" begin
 	# 1. Closed manifold mesh: regular tetrahedron (4 vertices, 4 faces, 4 closed fans)
 	pts_tet = [
 		SA[0., 0., 0.],
@@ -12,12 +12,15 @@ const CT = CornerTables
 	]
 	faces_tet = [(1, 3, 2), (1, 2, 4), (2, 3, 4), (3, 1, 4)]
 
+	t_tet = nothing
 	for method in (:vertex, :edge)
 		t = @inferred CT.CornerTable(pts_tet, faces_tet; method)
+		t_tet = t
 		@test CT.nvertices(t) == 4
 		@test CT.nfaces(t) == 4
 		@test CT.ncorners(t) == 12
 		@test CT.nfans(t) == 4
+		@test isnothing(t.attr)
 
 		for c in map(CT.Corner{Int32}, 1:12)
 			op = CT.opposite(t, c)
@@ -34,21 +37,20 @@ const CT = CornerTables
 
 	# 2. Mesh with boundary: two triangles sharing 1 interior edge (4 vertices, 2 faces, 4 open fans)
 	faces_quad = [(1, 2, 3), (1, 3, 4)]
+	t_quad = nothing
 	for method in (:vertex, :edge)
 		t = CT.CornerTable(pts_tet, faces_quad; method)
+		t_quad = t
 		@test CT.nfaces(t) == 2
 		@test CT.nfans(t) == 4
-		# Interior edge corners: c2 (opposite 1->3 in f1) and c6 (opposite 3->1 in f2)
 		@test CT.opposite(t, CT.Corner{Int32}(2)) == CT.Corner{Int32}(6)
 		@test CT.opposite(t, CT.Corner{Int32}(6)) == CT.Corner{Int32}(2)
-		# Boundary corners have opposite == 0
 		for raw_c in (1, 3, 4, 5)
 			@test iszero(CT.opposite(t, CT.Corner{Int32}(raw_c)))
 		end
 		for k in map(CT.Fan{Int32}, 1:4)
 			@test Integer(CT.firstcorner(t, k)) < 0 # open fan
 		end
-		# Vertex 1 has 2 corners in its open fan
 		k1 = CT.anyfan(t, CT.Vertex{Int32}(1))
 		@test length(collect(CT.star(t, abs(CT.firstcorner(t, k1))))) == 2
 	end
@@ -65,18 +67,33 @@ const CT = CornerTables
 	for method in (:vertex, :edge)
 		t = CT.CornerTable(pts_nm, faces_nm; method)
 		@test CT.nfaces(t) == 3
-		# Shared edge (1, 2) is opposite corners c3, c6, c9 -> circular negative cycle
 		c3, c6, c9 = CT.Corner{Int32}(3), CT.Corner{Int32}(6), CT.Corner{Int32}(9)
 		@test all(CT.ismultiple(CT.opposite(t, c)) for c in (c3, c6, c9))
 		cycle = [c3, -CT.opposite(t, c3), -CT.opposite(t, -CT.opposite(t, c3))]
 		@test sort(Integer.(cycle)) == [3, 6, 9]
 		@test -CT.opposite(t, cycle[3]) == c3
-		# Vertex 1 has 3 separate open fans (one per sheet meeting at singular edge)
 		k_start = CT.anyfan(t, CT.Vertex{Int32}(1))
 		k2 = CT.nextfan(t, k_start)
 		k3 = CT.nextfan(t, k2)
 		@test k2 != k_start && k3 != k_start && k3 != k2
 		@test CT.nextfan(t, k3) == k_start
 	end
-end
 
+	# 4. Disjoint concatenation (`cat`) with provenance tracking
+	t_cat = @inferred cat(t_tet, t_quad)
+	@test CT.nvertices(t_cat) == 8
+	@test CT.nfaces(t_cat) == 6
+	@test CT.ncorners(t_cat) == 18
+	@test CT.nfans(t_cat) == 8
+	@test t_cat.attr.source == Int32[1, 1, 1, 1, 2, 2]
+	@test t_cat.attr.sourceface == Int32[1, 2, 3, 4, 1, 2]
+	# Verify shifted open fans & opposites in second mesh (corners 13..18, fans 5..8, vertices 5..8)
+	@test CT.opposite(t_cat, CT.Corner{Int32}(14)) == CT.Corner{Int32}(18)
+	@test CT.opposite(t_cat, CT.Corner{Int32}(18)) == CT.Corner{Int32}(14)
+	for k in map(CT.Fan{Int32}, 5:8)
+		@test Integer(CT.firstcorner(t_cat, k)) < -12
+		@test Integer(CT.vertex(t_cat, k)) ∈ 5:8
+	end
+	k5 = CT.anyfan(t_cat, CT.Vertex{Int32}(5))
+	@test length(collect(CT.star(t_cat, abs(CT.firstcorner(t_cat, k5))))) == 2
+end
