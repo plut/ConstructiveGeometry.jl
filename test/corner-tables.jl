@@ -85,8 +85,8 @@ const CT = CornerTables
 	@test CT.nfaces(t_cat) == 6
 	@test CT.ncorners(t_cat) == 18
 	@test CT.nfans(t_cat) == 8
-	@test t_cat.attr.source == Int32[1, 1, 1, 1, 2, 2]
-	@test t_cat.attr.sourceface == Int32[1, 2, 3, 4, 1, 2]
+	@test CT.source.(t_cat.attr) == Int32[1, 1, 1, 1, 2, 2]
+	@test CT.sourceface.(t_cat.attr) == Int32[1, 2, 3, 4, 1, 2]
 	# Verify shifted open fans & opposites in second mesh (corners 13..18, fans 5..8, vertices 5..8)
 	@test CT.opposite(t_cat, CT.Corner{Int32}(14)) == CT.Corner{Int32}(18)
 	@test CT.opposite(t_cat, CT.Corner{Int32}(18)) == CT.Corner{Int32}(14)
@@ -119,7 +119,7 @@ end
 	@test CT.nfaces(t_sewn) == 2
 	@test CT.nfans(t_sewn) == 4
 	@test t_sewn.site == [SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.], SA[1., 1., 0.]]
-	@test t_sewn.attr.source == Int32[1, 2]
+	@test CT.source.(t_sewn.attr) == Int32[1, 2]
 	# Interior diagonal corners (c1 opposite (2,3) in f1, c6 opposite (3,2) in f2) are now simple twins!
 	@test CT.opposite(t_sewn, CT.Corner{Int32}(1)) == CT.Corner{Int32}(6)
 	@test CT.opposite(t_sewn, CT.Corner{Int32}(6)) == CT.Corner{Int32}(1)
@@ -139,6 +139,39 @@ end
 	@test vmap_c == Int32[1, 1, 2, 3, 4, 5]
 	@test CT.nvertices(t_col) == 5
 	@test CT.nfaces(t_col) == 1
-	@test t_col.attr.source == Int32[2]
-	@test t_col.attr.sourceface == Int32[1]
+	@test CT.source.(t_col.attr) == Int32[2]
+	@test CT.sourceface.(t_col.attr) == Int32[1]
+end
+@testset "replace_faces! & FaceSource32" begin
+	pts = [
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.],
+		SA[1., 1., 0.], SA[0.25, 0.25, 0.],
+	]
+	# Start with 2 triangles forming a quad, tagged via `cat` with FaceSource32
+	t1 = CT.CornerTable(pts[1:3], [(1, 2, 3)])
+	t2 = CT.CornerTable([pts[2], pts[4], pts[3]], [(1, 2, 3)])
+	t_cat = cat(t1, t2)
+	t, _ = CT.merge_vertices!(t_cat, [(2, 4), (3, 6)]) # 4 vertices, 2 faces (f1, f2)
+	@test t.attr == [CT.facesource(Int32(1), Int32(1)), CT.facesource(Int32(2), Int32(1))]
+
+	# Append interior vertex 5 and split face 1 into 3 subtriangles
+	push!(t.site, pts[5]); push!(t.anyfan, CT.Fan(Int32(0)))
+	subfaces = [(1, 2, 5), (2, 3, 5), (3, 1, 5)]
+	subattrs = fill(t.attr[1], 3)
+	t_split = CT.replace_faces!(t, [CT.Face(Int32(1)), CT.Face(Int32(1))], subfaces, subattrs)
+
+	@test CT.nvertices(t_split) == 5
+	@test CT.nfaces(t_split) == 4 # 1 kept (old f2) + 3 new
+	@test CT.nfans(t_split) == 5
+	@test t_split.attr == [
+		CT.facesource(Int32(2), Int32(1)),
+		CT.facesource(Int32(1), Int32(1)),
+		CT.facesource(Int32(1), Int32(1)),
+		CT.facesource(Int32(1), Int32(1)),
+	]
+	# Interior vertex 5 has a closed star of 3 faces
+	k5 = CT.anyfan(t_split, CT.Vertex(Int32(5)))
+	fc5 = CT.firstcorner(t_split, k5)
+	@test Integer(fc5) > 0
+	@test length(collect(CT.star(t_split, fc5))) == 3
 end

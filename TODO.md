@@ -1,6 +1,8 @@
  + utiliser ArrayVec dans TriangleIntersections
- - move uniquesort, constant_runs to equivalence_structures
- - regrouper la vérification, l'élargissement en sous-modules, ArrayVec
+ + move uniquesort, constant_runs to equivalence_structures
+ + regrouper la vérification, l'élargissement en sous-modules, ArrayVec
+ - triangulation: fast cases (4, 5 vertices)
+ - corner table: replace_faces
 # Notable commits
   3c31e0c: last commit before libigl
   fe992e7: first changes in CornerTables.jl

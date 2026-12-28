@@ -26,7 +26,12 @@ using ..EquivalenceStructures: EquivalenceStructures, constant_runs
 #  * 2n - 4c + 4g faces,
 #  * 6n - 12c + 12g half-edges,
 #  * 3n - 6c + 6g edges.
-# Nodes and edges ««2
+#««1 Sizehint trick
+@inline _try_length(itr, ::Union{Base.HasLength,Base.HasShape}) = length(itr)
+@inline _try_length(itr, _) = missing
+@inline try_length(itr) = _try_length(itr, Base.IteratorSize(itr))
+@inline try_sizehint!(v, ::Missing) = v
+@inline try_sizehint!(v, n::Integer) = sizehint!(v, n)
 #««1 Data structure
 #««2 Type definition: named indices and `CornerTable`
 @NamedIndex Vertex v
@@ -362,6 +367,7 @@ function connect_edges_edgesort!(t::CornerTable{J}, faces) where{J}
 end
 
 #««2 Vertex-sorting algorithm
+# (Expected to be the faster method!)
 function connect_edges_vertexsort!(t::CornerTable{J}, faces) where{J}
 	nv, nc = nvertices(t), ncorners(t)
 	nv == 0 && return t
@@ -434,30 +440,34 @@ function attach_vertices!(t::CornerTable{J},
 	return t
 end
 #««2 API methods
-@inline function CornerTable{J,P}(points, faces, attrs = nothing;
-		method = :vertex) where{J,P}
-	faces = collect_faces(J, faces)
-	t = init_fantable(CornerTable{J,P}, points, length(faces), attrs)
-	if method == :vertex
-		return connect_edges_vertexsort!(t, faces)
-	elseif method == :edge
-		return connect_edges_edgesort!(t, faces)
-	end
-	_throw_argerror("Unknown edge connect method: '", method, "'")
-end
+@inline CornerTable{J,P}(points, faces, attrs = nothing;
+		method = :vertex) where{J,P} =
+	rebuild_faces!(init_fantable(CornerTable{J,P}, points, 0, attrs),
+		collect_faces(J, faces); method)
 @inline CornerTable{J}(points, faces, attrs = nothing; kw...) where{J} =
 	CornerTable{J,eltype(points)}(points, faces, attrs; kw...)
 @inline CornerTable(points, faces, attrs = nothing; kw...) =
 	CornerTable{Int32}(points, faces, attrs; kw...)
 #««1 Corefinement
 #««2 Concatenation
+struct FaceSource32
+	data::UInt64
+end
+@inline source(s::FaceSource32) = (s.data >> 32) % Int32
+@inline sourceface(s::FaceSource32) = s.data % Int32
+@inline facesource(operand::Int32, face::Int32) =
+	FaceSource32(UInt64(UInt32(operand))<<32 | UInt64(UInt32(face)))
+@inline facesource(operand::Integer, face::Integer) = (operand, face)
+@inline facesource_type(::Type{J}) where{J} =
+	typeof(facesource(zero(J), zero(J)))
+
 function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	out_v = sum(nvertices(t) for t in tables)
 	out_f = sum(nfaces(t) for t in tables)
 	out_k = sum(nfans(t) for t in tables)
 
 	out = CornerTable{J,P}(undef, out_v, out_f, out_k,
-		(source = Vector{J}(undef, out_f), sourceface = Vector{J}(undef, out_f)))
+		Vector{facesource_type(J)}(undef, out_f))
 
 	offset_v = 0
 	offset_c = 0
@@ -489,9 +499,9 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 		end
 		@inbounds @view(out.vertex[offset_k+1:offset_k+tk]) .=
 			t.vertex .+ Ref(Vertex(J(offset_v)))
-		@inbounds @view(out.attr.source[offset_f+1:offset_f+tf]).= J(idx)
-		# isn't there some `collect!` method?
-		@inbounds copyto!(out.attr.sourceface, offset_f+1, J(1):J(tf), 1, tf)
+		@inbounds for f in 1:tf
+			out.attr[offset_f + f] = facesource(J(idx), J(f))
+		end
 
 		offset_v+= tv
 		offset_c+= tc
@@ -503,8 +513,36 @@ end
 #««2 Vertex deduplication
 @inline _select(::Nothing, _) = nothing
 @inline _select(a::AbstractVector, range) = a[range]
-# handle the `(source=..., sourceface=...)`
+# handle the `(source=..., sourceface=...)` case: (unused now)
 @inline _select(a::NamedTuple, range) = map(x->_select(x, range), a)
+
+"""    rebuild_faces!(t, newfaces, [attr]; method)
+
+Rebuilds `t` to match the list of triangle faces provided.
+"""
+function rebuild_faces!(t::CornerTable{J}, newfaces, attr = t.attr;
+		method = :vertex) where{J}
+	nf = length(newfaces)
+	nfaces!(t, nf)
+	fill!(t.anyfan, Fan(zero(J)))
+	fill!(t.fan, Fan(zero(J))) # not reset to [], so we refill with 0
+	nfans!(t, 0)
+
+	if method == :vertex
+		connect_edges_vertexsort!(t, newfaces)
+	elseif method == :edge
+		connect_edges_edgesort!(t, newfaces)
+	else
+		_throw_argerror("unknown face stitching method: ", method)
+	end
+	if attr === t.attr
+		return t
+	else
+		return typeof(t)(t.site, t.anyfan, t.opposite, t.fan,
+			t.nextfan, t.firstcorner, t.vertex, attr)
+	end
+end
+
 """    merge_vertices!(t, relation)
 
 Given a `relation` (iterator over pairs of vertex indices),
@@ -527,7 +565,6 @@ function merge_vertices!(t::CornerTable{J}, relation) where{J}
 		cursor+= 1
 	end
 	nvertices!(t, nv)
-	fill!(t.anyfan, Fan(zero(J)))
 
 	# scan faces, finding collapsing faces (those where vmap sends any two
 	# vertices to the same index).
@@ -550,19 +587,47 @@ function merge_vertices!(t::CornerTable{J}, relation) where{J}
 
 	# For fans, nastier things may happen: several fans can merge if their
 	# vertices do! We instead rebuild from the list of triangles.
-	nf = length(newfaces)
-	nfaces!(t, nf)
-	fill!(t.fan, Fan(zero(J))) # not reset to [], so we refill with 0
-	nfans!(t, 0)
+	return rebuild_faces!(t, newfaces, _select(t.attr, fmap_inv)), vmap
+end
+#««2 Face replacement
+"""    merge_attr(attr, keep, add)
 
-	connect_edges_vertexsort!(t, newfaces)
-	attr = _select(t.attr, fmap_inv)
-	if attr === t.attr
-		return t, vmap
-	else
-		return typeof(t)(t.site, t.anyfan, t.opposite, t.fan,
-			t.nextfan, t.firstcorner, t.vertex, attr), vmap
+Selects the entries corresponding to `keep` and appends those from `add`."""
+@inline merge_attr(::Nothing, _, _) = nothing
+@inline merge_attr(v::AbstractVector, keep, add) = append!(v[keep], add)
+"""    replace_faces!(t, removed_faces, new_faces, new_attrs)
+
+Given an iterator of removed face indices,
+a vector of new faces, and new attributes, replaces the faces,
+rebuilding topology in O(F+V) time.
+
+Deleting the same face twice is allowed (and harmless).
+"""
+function replace_faces!(t::CornerTable{J}, del_faces, add_faces,
+		new_attrs = nothing) where{J}
+	isempty(del_faces) && isempty(add_faces) && return t
+	old_nf = nfaces(t)
+	kept = trues(old_nf)
+	del_nf = 0
+	@inbounds for f in del_faces
+		i = Integer(f)
+		kept[i] || continue # killing the same face twice is allowed
+		kept[i] = false
+		del_nf+= 1
 	end
+	faces = try_sizehint!(NTuple{3,J}[], old_nf-del_nf+try_length(add_faces))
+	@inbounds for f in 1:old_nf
+		kept[f] || continue
+		c3 = 3*f
+		v1 = Integer(apex(t, Corner(J(c3 - 2))))
+		v2 = Integer(apex(t, Corner(J(c3 - 1))))
+		v3 = Integer(apex(t, Corner(J(c3))))
+		push!(faces, (v1, v2, v3))
+	end
+	for (v1, v2, v3) in add_faces
+		push!(faces, (J(Integer(v1)), J(Integer(v2)), J(Integer(v3))))
+	end
+	return rebuild_faces!(t, faces, merge_attr(t.attr, kept, new_attrs))
 end
 #««1 End
 #»»1
