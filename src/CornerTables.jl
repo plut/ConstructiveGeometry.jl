@@ -33,13 +33,40 @@ using ..EquivalenceStructures: EquivalenceStructures, constant_runs
 @inline try_sizehint!(v, ::Missing) = v
 @inline try_sizehint!(v, n::Integer) = sizehint!(v, n)
 #««1 Data structure
+#««2 `RepeatVector`
+"""    RepeatVector{T}
+
+An infinite-length vector with constant value."""
+struct RepeatVector{T} <: AbstractVector{T}
+	elt::T
+end
+# this vector should always be used on secondary struct fields:
+@inline Base.length(v::RepeatVector) = error("no length!")
+# and never iterated, of course
+@inline Base.getindex(v::RepeatVector, ::Integer) = v.elt
+@inline Base.checkbounds(::Type{Bool}, ::RepeatVector, _) = true
+@inline Base.sizehint!(v::RepeatVector, _) = v
+@inline Base.resize!(v::RepeatVector, _) = v
+@inline Base.getindex(v::RepeatVector, ::AbstractVector) = v
+@inline function Base.append!(v::RepeatVector, w::RepeatVector)
+	v.elt == w.elt ||
+		_throw_argerror("RepeatVector should have the same element")
+	return v
+end
+@inline Base.map(f, v::RepeatVector) = RepeatVector(f(v.elt))
+
+const NothingVector = RepeatVector{Nothing}
+@inline NothingVector() = NothingVector(nothing)
+@inline NothingVector(::UndefInitializer, _) = NothingVector()
+@inline Base.setindex!(::NothingVector, ::Nothing, ::Integer) = nothing
+
 #««2 Type definition: named indices and `CornerTable`
 @NamedIndex Vertex v
 @NamedIndex Corner c
 @NamedIndex Fan k
 @NamedIndex Face f
 @NamedIndex Side s
-# Consider this alternate naming scheme:
+# Older naming scheme:
 #  @NamedIndex Edge e
 #  @NamedIndex Cell c
 #  @NamedIndex Node n
@@ -52,6 +79,7 @@ By convention, opposite corners are stored as:
  * `c`, for a simple edge (i.e. when `opposite(opposite(c)) == c`)."""
 @inline ismultiple(c::Corner) = Integer(c) < 0
 @inline issimple(c::Corner) = Integer(c) > 0
+@inline isboundary(c::Corner) = iszero(Integer(c))
 
 @inline isisolated(k::Fan) = iszero(Integer(k))
 
@@ -192,7 +220,7 @@ and returns its `Fan` index."""
 	return k1
 end
 
-#««2 Simple walking algorithms
+#««2 Radial walking: opposites!, unlink_corner!
 """    opposites!(t, corners)
 
 Link together the list of `corners`, depending on its length:
@@ -221,7 +249,48 @@ function opposites!(t, corners)
 	end
 	opposite!(t, cn, -c1)
 end
+"""    multi_prev(t, corner, [start], [next])
+For a multiple-edge corner, finds the corner *preceding* c in the loop.
+Optionally, we can give a bit of headstart on the loop.
+"""
+@inline function multi_prev(t::CornerTable, c::Corner,
+		start = c, next=-opposite(t, start))
+	while next ≠ c
+		start, next = next, -opposite(t, next)
+	end
+	return start
+end
+"""    unlink_corner!(t, corner)
 
+Removes a single corner from the `opposite` chain around an edge.
+Does not update fans."""
+function unlink_corner!(t::CornerTable, c::Corner)
+	op = opposite(t, c)
+	# if the corner is already isolated, we have nothing to do:
+	isboundary(op) && return
+	if issimple(op) # simple edge → bounary edge
+		opposite!(t, op, zero(c))
+	else
+		# this is a multiple edge, we just need to detach it from the cycle
+		c1 = -op
+		c2 = -opposite(t, c1)
+		if c2 == c # special case: border of a double-sheet
+			opposite!(t, c1, zero(c))
+		else
+			c3 = -opposite(t, c2)
+			if c3 == c # cycle of 3 edges becomes simple
+				opposite!(t, c1, c2)
+				opposite!(t, c2, c1)
+			else # cycle of ≥ 4 edges remains multiple; detach `c` from it:
+				opposite!(t, multi_prev(t, c, c2, c3), op)
+			end
+		end
+	end
+	opposite!(t, c, zero(c))
+	return
+end
+
+#««2 Star-like walking
 """    fan_start(t, corner)
 
 If the fan containing `corner` is closed, returns `(corner, true)`.
@@ -263,7 +332,7 @@ Iterates over the star of a fan."""
 Initializes a fan table, filling only the non-combinatorial info,
 that is, the list of sites and attributes."""
 @inline function init_fantable(::Type{CornerTable{J,P}}, points, nf,
-		attrs = nothing) where{J<:Signed, P}
+		attrs = NothingVector()) where{J<:Signed, P}
 	nv = length(points)
 	nc = 3nf
 	return CornerTable{J,P,typeof(attrs)}(
@@ -440,16 +509,48 @@ function attach_vertices!(t::CornerTable{J},
 	return t
 end
 #««2 API methods
-@inline CornerTable{J,P}(points, faces, attrs = nothing;
+@inline CornerTable{J,P}(points, faces, attrs = NothingVector();
 		method = :vertex) where{J,P} =
 	rebuild_faces!(init_fantable(CornerTable{J,P}, points, 0, attrs),
 		collect_faces(J, faces); method)
-@inline CornerTable{J}(points, faces, attrs = nothing; kw...) where{J} =
+@inline CornerTable{J}(points, faces, attrs=NothingVector(); kw...) where{J} =
 	CornerTable{J,eltype(points)}(points, faces, attrs; kw...)
-@inline CornerTable(points, faces, attrs = nothing; kw...) =
+@inline CornerTable(points, faces, attrs = NothingVector(); kw...) =
 	CornerTable{Int32}(points, faces, attrs; kw...)
-#««1 Corefinement
-#««2 Concatenation
+#««1 Dirty vertex/face deletion
+#««2 Corner deletion
+"""    move_corner!(t, src => dest)
+
+Updates a corner's index, including all references to it in the `opposite`
+and `firstcorner` tables.
+Overwrites pre-existing data attached to `dest`.
+"""
+function move_corner!(t::CornerTable, (src, dest)::Pair{<:Corner,<:Corner})
+	src == dest && return # shortcut
+	op = opposite(t, src)
+	k = fan(t, src)
+	
+	opposite!(t, dest, op)
+	fan!(t, dest, k)
+
+	# update reference to `src` in its radial cycle:
+	if issimple(op)
+		opposite!(t, op, dest)
+	elseif ismultiple(op)
+		opposite!(t, multi_prev(t, src, src, -op), -dest)
+	end
+
+	# if `src` is the first corner in its fan, we also update that:
+	if !isisolated(k)
+		fc = firstcorner(t, k)
+		if abs(fc) == src
+			firstcorner!(t, k, flipsign(dest, fc))
+		end
+	end
+	return nothing
+end
+#««1 Concatenation
+#««2 Raw concatenation
 struct FaceSource32
 	data::UInt64
 end
@@ -510,12 +611,7 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	end
 	return out
 end
-#««2 Vertex deduplication
-@inline _select(::Nothing, _) = nothing
-@inline _select(a::AbstractVector, range) = a[range]
-# handle the `(source=..., sourceface=...)` case: (unused now)
-@inline _select(a::NamedTuple, range) = map(x->_select(x, range), a)
-
+#««2 `merge_vertices`: vertex deduplication
 """    rebuild_faces!(t, newfaces, [attr]; method)
 
 Rebuilds `t` to match the list of triangle faces provided.
@@ -587,24 +683,18 @@ function merge_vertices!(t::CornerTable{J}, relation) where{J}
 
 	# For fans, nastier things may happen: several fans can merge if their
 	# vertices do! We instead rebuild from the list of triangles.
-	return rebuild_faces!(t, newfaces, _select(t.attr, fmap_inv)), vmap
+	return rebuild_faces!(t, newfaces, t.attr[fmap_inv]), vmap
 end
 #««2 Face replacement
-"""    merge_attr(attr, keep, add)
-
-Selects the entries corresponding to `keep` and appends those from `add`."""
-@inline merge_attr(::Nothing, _, _) = nothing
-@inline merge_attr(v::AbstractVector, keep, add) = append!(v[keep], add)
 """    replace_faces!(t, removed_faces, new_faces, new_attrs)
 
 Given an iterator of removed face indices,
 a vector of new faces, and new attributes, replaces the faces,
 rebuilding topology in O(F+V) time.
 
-Deleting the same face twice is allowed (and harmless).
-"""
+Deleting the same face twice is allowed (and harmless)."""
 function replace_faces!(t::CornerTable{J}, del_faces, add_faces,
-		new_attrs = nothing) where{J}
+		new_attrs = NothingVector()) where{J}
 	isempty(del_faces) && isempty(add_faces) && return t
 	old_nf = nfaces(t)
 	kept = trues(old_nf)
@@ -627,7 +717,7 @@ function replace_faces!(t::CornerTable{J}, del_faces, add_faces,
 	for (v1, v2, v3) in add_faces
 		push!(faces, (J(Integer(v1)), J(Integer(v2)), J(Integer(v3))))
 	end
-	return rebuild_faces!(t, faces, merge_attr(t.attr, kept, new_attrs))
+	return rebuild_faces!(t, faces, append!(t.attr[kept], new_attrs))
 end
 #««1 End
 #»»1

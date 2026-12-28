@@ -20,7 +20,7 @@ const CT = CornerTables
 		@test CT.nfaces(t) == 4
 		@test CT.ncorners(t) == 12
 		@test CT.nfans(t) == 4
-		@test isnothing(t.attr)
+		@test t.attr isa CT.NothingVector
 
 		for c in map(CT.Corner{Int32}, 1:12)
 			op = CT.opposite(t, c)
