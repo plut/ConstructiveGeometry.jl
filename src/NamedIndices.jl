@@ -50,12 +50,12 @@ end
 @inline Base.:+(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
 	NamedIndex{R}(Integer(a)+Integer(b))
 # used for indexing into UnitRanges, and for incrementing:
-@inline Base.:+(a::NamedIndex{R}, n::Signed) where{R} =
-	NamedIndex{R}(Integer(a) + n)
+@inline Base.:+(a::NamedIndex{R,T}, n::Signed) where{R,T} =
+	NamedIndex{R,T}(Integer(a) + n)
 @inline Base.:-(a::NamedIndex{R}, b::NamedIndex{R}) where{R} =
 	NamedIndex{R}(Integer(a)-Integer(b))
-#  @inline Base.:-(a::NamedIndex{R}, n::Signed) where {R} =
-#  	NamedIndex{R}(Integer(a) - n)
+@inline Base.:-(a::NamedIndex{R,T}, n::Signed) where {R,T} =
+	NamedIndex{R,T}(Integer(a) - n)
 @inline Base.:-(a::NamedIndex{R}) where{R} = NamedIndex{R}(-Integer(a))
 @inline Base.abs(a::NamedIndex{R}) where{R} = NamedIndex{R}(abs(Integer(a)))
 

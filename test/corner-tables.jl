@@ -175,3 +175,43 @@ end
 	@test Integer(fc5) > 0
 	@test length(collect(CT.star(t_split, fc5))) == 3
 end
+@testset "unlink_corner! and move_face!" begin
+	# 3 triangles sharing edge (1, 2) (multiple edge of degree 3) + 1 simple edge (2, 3)
+	pts = [
+		SA[0., 0., 0.],
+		SA[1., 0., 0.],
+		SA[0., 1., 0.],
+		SA[0., 0., 1.],
+		SA[0., -1., 0.],
+		SA[1., 1., 0.],
+	]
+	faces = [
+		(1, 2, 3), # f1: corners 1, 2, 3 (c3 opposite (1,2))
+		(1, 2, 4), # f2: corners 4, 5, 6 (c6 opposite (1,2))
+		(1, 2, 5), # f3: corners 7, 8, 9 (c9 opposite (1,2))
+		(2, 6, 3), # f4: corners 10, 11, 12 (c11 opposite (3,2) == c1 in f1)
+	]
+	attrs = [10, 20, 30, 40]
+	t = CT.CornerTable(pts, faces, attrs)
+
+	# 1. Unlink f1's corners (c1, c2, c3):
+	#    - simple edge c1 <-> c11 becomes boundary on c11
+	#    - 3-way multiple edge (c3, c6, c9) collapses to simple edge c6 <-> c9
+	for s in Int32(1):Int32(3)
+		CT.unlink_corner!(t, CT.Corner(CT.Face(Int32(1)), CT.Side(s)))
+	end
+	@test CT.isboundary(CT.opposite(t, CT.Corner(Int32(11))))
+	@test CT.opposite(t, CT.Corner(Int32(6))) == CT.Corner(Int32(9))
+	@test CT.opposite(t, CT.Corner(Int32(9))) == CT.Corner(Int32(6))
+
+	# 2. Move f4 into f1's slot, then truncate faces to 3
+	CT.move_face!(t, CT.Face(Int32(4)) => CT.Face(Int32(1)))
+	CT.nfaces!(t, 3)
+	resize!(t.attr, 3)
+	@test t.attr == [40, 20, 30]
+	# Verify relocated corners 1..3 of f1 (= old f4) have valid fans & vertices (2, 6, 3)
+	@test Integer.(CT.apex.(Ref(t), CT.Corner.(Int32.(1:3)))) == [2, 6, 3]
+	# Verify simple edge c6 <-> c9 in f2/f3 survived intact
+	@test CT.opposite(t, CT.Corner(Int32(6))) == CT.Corner(Int32(9))
+	@test CT.opposite(t, CT.Corner(Int32(9))) == CT.Corner(Int32(6))
+end
