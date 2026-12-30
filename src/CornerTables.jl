@@ -19,10 +19,10 @@ module CornerTables
 using ..BasicGeometry: _throw_argerror
 using ..NamedIndices
 using ..EquivalenceStructures: EquivalenceStructures, constant_runs,
-	uniquesort!
+	uniquesort!, elements, representative, representative_index,
+	try_equivalence_structure
 
-# For a mesh with `n` vertices, `c` connected components, and genus `g`,
-# we will find
+# For a mesh with `n` vertices, `c` connected components, and genus `g`:
 #  * 2n - 4c + 4g faces,
 #  * 6n - 12c + 12g half-edges,
 #  * 3n - 6c + 6g edges.
@@ -84,6 +84,11 @@ end
 end
 @inline Base.map(f, v::RepeatVector) = RepeatVector(f(v.elt))
 @inline Base.empty(v::RepeatVector) = v
+@inline function Base.push!(v::RepeatVector, x)
+	v.elt == x || _throw_argerror("pushing wrong element ", x,
+		" on RepeatVector of ", v.elt)
+	return v
+end
 
 const NothingVector = RepeatVector{Nothing}
 @inline NothingVector() = NothingVector(nothing)
@@ -917,7 +922,15 @@ function append_faces!(t::CornerTable{J}, triangles,
 	attach_faces!(t, triangles, start, seams)
 	return t
 end
+"""    CornerTable{J}(points, triangles, attrs)
 
+Builds a `CornerTable` structure from the geometric `points`,
+with triangular faces as triples of indices in `points`,
+and per-face `attr` aligned with the `triangles` list.
+
+If `points` is a `Vector` then it will be owned by the `CornerTable`,
+and possibly mutated; the caller should pass a copy
+if they want to retain the original vector. (I ♡ Rust.)"""
 @inline function CornerTable{J}(points, triangles, attrs = NothingVector();
 		method = :vertex) where{J}
 	t = create_table(CornerTable{J}, points, empty(attrs))
@@ -931,7 +944,7 @@ end
 
 Updates a fan's index, and all references to it.
 Overwrites pre-existing data attached to `dest`."""
-function move_fan!(t, (src, dest)::Pair{<:Fan,<:Fan})
+function move_fan!(t::CornerTable, (src, dest)::Pair{<:Fan,<:Fan})
 	src == dest && return
 	v = vertex(t, src)
 	next = nextfan(t, src)
@@ -1023,8 +1036,7 @@ end
 
 Update a face's index (and the three attached corners),
 including all references to it.
-Overwrites pre-existing data attached to `dest`.
-"""
+Overwrites pre-existing data attached to `dest`."""
 function move_face!(t, (src, dest)::Pair{<:Face,<:Face})
 	src == dest && return
 	for_sides(src, dest) do c_src, c_dest
@@ -1161,100 +1173,80 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	return out
 end
 #««2 `merge_vertices`: vertex deduplication
+"""    move_vertex!(t, src => dest)
+Updates a vertex's index, including all references to it.
+Overwrites pre-existing data attached to `dest`."""
+function move_vertex!(t::CornerTable, (src, dest)::Pair{<:Vertex,<:Vertex})
+	src == dest && return
+	site!(t, dest, site(t, src))
+	k0 = anyfan(t, src)
+	anyfan!(t, dest, k0)
+	for k in fans(t, dest)
+		vertex!(t, k, dest)
+	end
+end
 """    merge_vertices!(t, relation)
 
 Given a `relation` (iterator over pairs of vertex indices),
 merges all equivalent indices (over the symmetric, transitive closure),
-in time O(V + F), using a `UnionFind` structure."""
-function merge_vertices!(t::CornerTable{J}, relation) where{J}
-	# using the `UnionFind` structure, compute the vertex collapse:
-	nv, vmap = EquivalenceStructures.try_quotient_map(J,
-		nvertices(t), relation)
-	# shortcut: if `relation` merged nothing, we can skip.
-	isnothing(vmap) && return (t, nothing)
+in time proportional to the number of merged vertices.
 
-	# reassign `t.site`.
-	# root (kept) indices appear in increasing order; i.e., a new root
-	# index will always be equal to the cursor.
-	cursor = one(J)
-	for (u, v) in pairs(vmap)
-		v ≠ cursor && continue # not a root; this was already mapped
-		cursor ≠ u && (t.site[cursor] = t.site[u]) 
-		cursor+= 1
+Returns `nothing` if no merge occurred,
+or `(names, target)`, where `names` is the sorted list of modified vertices
+and `target[i]` is the new position of `names[i]`.
+"""
+function merge_vertices!(t::CornerTable{J}, relation) where{J}
+	# using the equivalence relation, compute the vertex collapse:
+	eqv = try_equivalence_structure(J,
+		((Vertex(J(Integer(u))), Vertex(J(Integer(v)))) for (u, v) in relation))
+	isnothing(eqv) && return nothing
+	
+	map_vertex(v) = representative(eqv, v)
+
+	# collect all faces incident to merged vertices
+	del_faces = sizehint!(Face{J}[], 6*length(elements(eqv)))
+	for v in elements(eqv)
+		for k in fans(t, v)
+			for c in star(t, k)
+				push!(del_faces, face(c))
+			end
+		end
+	end
+	uniquesort!(del_faces)
+
+	add_triangles = sizehint!(NTuple{3,Vertex{J}}[], length(del_faces))
+	add_attrs = sizehint!(empty(t.attr), length(del_faces))
+	for f in del_faces
+		c = lastcorner(f)
+		v1 = map_vertex(apex(t, c-2))
+		v2 = map_vertex(apex(t, c-1))
+		v1 == v2 && continue
+		v3 = map_vertex(apex(t, c))
+		(v2 == v3 || v3 == v1) && continue
+		push!(add_triangles, (v1, v2, v3))
+		push!(add_attrs, attr(t, f))
+	end
+
+	replace_faces!(t, del_faces, add_triangles, add_attrs)
+
+	# this builds a list of only the *deleted* vertices, i.e. those that
+	# are not the least member of their classes:
+	del_vertices = [elements(eqv)[i] for i in eachindex(elements(eqv))
+		if representative_index(eqv, i) ≠ i]
+	renamed_vertices = sizehint!(NTuple{2,Vertex{J}}[], length(del_vertices))
+	nv = compact_indices!(del_vertices, nvertices(t)) do keep_v, del_v
+		move_vertex!(t, keep_v => del_v)
+		push!(renamed_vertices, (keep_v, del_v))
 	end
 	nvertices!(t, nv)
-
-	# scan faces, finding collapsing faces (those where vmap sends any two
-	# vertices to the same index).
-	# store the new faces in `newfaces`, and the map from new face index to
-	# old face index in `fmap_inv`.
-	newfaces = sizehint!(NTuple{3,J}[], nfaces(t))
-	fmap_inv = sizehint!(J[], nfaces(t))
-	c = 1
-	for f in 1:nfaces(t)
-		v1 = vmap[Integer(apex(t, Corner(c)))]
-		c+= 1
-		v2 = vmap[Integer(apex(t, Corner(c)))]
-		c+= 1
-		v3 = vmap[Integer(apex(t, Corner(c)))]
-		c+= 1
-		(v1 == v2 || v2 == v3 || v3 == v1) && continue
-		push!(newfaces, (v1, v2, v3))
-		push!(fmap_inv, J(f))
+	sort!(renamed_vertices; by=first)
+	target = Vector{Vertex{J}}(undef, length(elements(eqv)))
+	for i in eachindex(elements(eqv))
+		r = elements(eqv)[representative_index(eqv, i)]
+		range = searchsorted(renamed_vertices, (r, Vertex(zero(J))); by=first)
+		target[i] = isempty(range) ? r : renamed_vertices[first(range)][2]
 	end
-
-	# For fans, nastier things may happen: several fans can merge if their
-	# vertices do! We instead rebuild from the list of triangles.
-	# FIXME, we should do this output-sensitive instead of rebuilding the
-	# whole table!
-	clear_faces!(t)
-	return append_faces!(t, newfaces, t.attr[fmap_inv]), vmap
-end
-#««2 Face replacement
-"""    clear_faces!
-
-(OLD CODE). call before append_faces.
-should not be used, we want to write output-sensitive algorithms instead!
-"""
-@inline function clear_faces!(t::CornerTable{J}) where{J}
-	shrink_nfaces!(t, 0)
-	nfans!(t, 0)
-	fill!(t.anyfan, Fan(zero(J)))
-end
-"""    replace_faces_old!(t, removed_faces, new_faces, new_attrs)
-
-OLD CODE.
-Given an iterator of removed face indices,
-a vector of new faces, and new attributes, replaces the faces,
-rebuilding topology in O(F+V) time.
-
-Deleting the same face twice is allowed (and harmless)."""
-function replace_faces_old!(t::CornerTable{J}, del_faces, add_faces,
-		new_attrs = NothingVector()) where{J}
-	isempty(del_faces) && isempty(add_faces) && return t
-	old_nf = nfaces(t)
-	kept = trues(old_nf)
-	del_nf = 0
-	@inbounds for f in del_faces
-		i = Integer(f)
-		kept[i] || continue # killing the same face twice is allowed
-		kept[i] = false
-		del_nf+= 1
-	end
-	faces = try_sizehint!(NTuple{3,J}[], old_nf-del_nf+try_length(add_faces))
-	@inbounds for f in 1:old_nf
-		kept[f] || continue
-		c3 = 3*f
-		v1 = Integer(apex(t, Corner(J(c3 - 2))))
-		v2 = Integer(apex(t, Corner(J(c3 - 1))))
-		v3 = Integer(apex(t, Corner(J(c3))))
-		push!(faces, (v1, v2, v3))
-	end
-	for (v1, v2, v3) in add_faces
-		push!(faces, (J(Integer(v1)), J(Integer(v2)), J(Integer(v3))))
-	end
-	clear_faces!(t)
-	return append_faces!(t, faces, append!(t.attr[kept], new_attrs))
+	return (elements(eqv), target)
 end
 #««1 End
 #»»1

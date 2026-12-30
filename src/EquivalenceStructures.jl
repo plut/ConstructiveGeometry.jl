@@ -69,11 +69,13 @@ Iterates over the constant runs of indices of `v`, as ranges."""
 
 Returns a pair `(names, class)`, where `names  = unique(sort(list))`,
 and  `class[i]` is the index of the name of the `i`-th element of the list.
-In particular, this should satisfy `isequal(names[idx], list)`.
+In particular, this should satisfy `isequal(names[class], list)`.
 
-The `class` list will stop at `maplen` if this is provided.
-(This is used in `SnapRounding.hotpixels`).
-"""
+In other words: this factorizes the `list` as a surjection `class` to ⟦1,m⟧,
+followed by an (increasing) injection into the set of `names`.
+
+The `class` list will stop at `maplen` if this argument is provided.
+(This feature is used in `SnapRounding.hotpixels`)."""
 uniquenames(list; kw...) = uniquenames(Int32, list; kw...)
 function uniquenames(J::Type{<:Integer}, list; maplen = length(list))
 	Base.require_one_based_indexing(list)
@@ -258,56 +260,6 @@ struct MinUnionFind{J<:Integer} <: AbstractUnionFind{J}
 end
 @inline MinUnionFind(n::Integer) = MinUnionFind{typeof(n)}(n)
 # this uses all the default impls from `AbstractUnionFind`!
-
-"""    quotient_map([J = Int32,] n, relation)
-
-Given `relation`, an iterator of pairs of equivalent elements of `1:n`,
-computes its transitive, symmetric closure,
-and returns a pair `(m, f)`, where f is the  quotient map `1:n` -> `1:m`.
-
-`relation` is provided as an iterator of pairs of equivalent elements."""
-@inline quotient_map(etc...) = _quotient_map(Val(false), etc...)
-
-"""    try_quotient_map([J = Int32,] n, relation)
-
-Computes the transitive closure.
-If no elements were merged, returns (n, `nothing`);
-otherwise, returns the same values as `quotient_map(J, n, relation)`.
-"""
-@inline try_quotient_map(etc...) = _quotient_map(Val(true), etc...)
-
-@inline _quotient_map(v, n::Integer, relation) =
-	_quotient_map(v, Int32, n, relation)
-function _quotient_map(v, ::Type{J}, n::Integer, relation) where{J}
-	u = MinUnionFind{J}(n)
-	merged = false
-	for (i, j) in relation
-		x = root(u, J(i))
-		y = root(u, J(j))
-		x == y && continue
-		connect!(u, x, y)
-		merged = true
-	end
-	# if we are allowed to take the shortcut, use it:
-	if !merged && v isa Val{true}
-		return (Int(n), nothing)
-	end
-	vmap = Vector{J}(undef, n)
-	m = 0
-	@inbounds for i in 1:n
-		# we know that the representative for each class is its smallest
-		# member, so each new class is signalled by the appearance of its root:
-		r = root(u, i)
-		if r == i # this is a root element; mark a new class:
-			m+= 1
-			vmap[i] = J(m)
-		else
-			vmap[i] = vmap[r]
-		end
-	end
-	return (m, vmap)
-end
-
 #««2 `UnionFind`: tree-size merging
 """    UnionFind{J} <: AbstractUnionFind{J}
 
@@ -399,7 +351,137 @@ Base.@propagate_inbounds choose_root(u::LevelStructure, r1, r2) =
 #  	end
 #  	u
 #  end
-#  
+
+#««1 Applications: `quotient_map`, `least_repr`
+#««2 `_root_map` and variants
+"""    _root_map(shortcut, compact, [J=Int32], n, relation)
+
+Computes a map of representatives for the symmetric transitive closure
+of `relation`.
+
+If `shortcut::Val{true}` and `relation` merges no elements
+(i.e. all pairs lie on the diagonal), returns `(n, nothing)`.
+
+If `compact::Val{false}`, then the representative for each class
+is its smallest element. If `compact::Val{true}`, then the representatives
+are compacted to an interval `1:m`.
+
+In both cases, return `m, repr`, where `repr` is the root map."""
+@inline _root_map(shortcut, compact, etc...) =
+	_root_map(shortcut, compact, Int32, etc...)
+function _root_map(shortcut, compact, ::Type{J}, n::Integer, relation) where{J}
+	u = MinUnionFind{J}(n)
+	merged = false
+	for (i, j) in relation
+		x = root(u, J(i))
+		y = root(u, J(j))
+		x == y && continue
+		connect!(u, x, y)
+		merged = true
+	end
+	# if we are allowed to take the shortcut, use it:
+	(shortcut isa Val{true}) && !merged && return (Int(n), nothing)
+
+	repr = Vector{J}(undef, n)
+	m = 0
+	@inbounds for i in 1:n
+		# we know that the representative for each class is its smallest
+		# member, so each new class is signalled by the appearance of its root:
+		r = root(u, i)
+		if r == i # this is a root element; mark a new class:
+			m+= 1
+			repr[i] = (compact isa Val{true}) ? J(m) : J(i)
+		else
+			repr[i] = repr[r]
+		end
+	end
+	return (m, repr)
+end
+
+"""    quotient_map([J = Int32,] n, relation)
+
+Given `relation`, an iterator of pairs of equivalent elements of `1:n`,
+computes its transitive, symmetric closure, and returns a pair `(m, f)`,
+where `m` is the number of classes and `f` is the  quotient map `1:n` -> `1:m`.
+
+`relation` is provided as an iterator of pairs of equivalent elements."""
+@inline quotient_map(etc...) = _root_map(Val(false), Val(true), etc...)
+
+"""    try_quotient_map([J = Int32,] n, relation)
+
+Computes the transitive closure.
+If no elements were merged, returns (n, `nothing`);
+otherwise, returns the same values as `quotient_map(J, n, relation)`."""
+@inline try_quotient_map(etc...) = _root_map(Val(true), Val(true), etc...)
+
+"""    least_repr([J = Int32,] n, relation)
+
+Given `relation`, an iterator of pairs of equivalent elements of `1:n`,
+computes its transitive, symmetric closure, and returns a pair `(m, f)`,
+where `m` is the number of classes and `f` maps each index
+to the smallest member of its class."""
+@inline least_repr(etc...) = _root_map(Val(false), Val(false), etc...)
+
+"""    try_least_repr([J = Int32,] n, relation)
+
+Computes the transitive closure, similarly to `least_repr`.
+If `relation` merges no element (i.e. if all pairs lie on the diagonal),
+returns `(n, nothing)`."""
+@inline try_least_repr(etc...) = _root_map(Val(true), Val(false), etc...)
+
+#««2 `EquivalenceStructure`
+"""    EquivalenceStructure{J<:Integer,V}
+
+Equivalence structure for arbitrary (sortable) objects,
+including when the objects are sparse.
+"""
+struct EquivalenceStructure{J<:Integer,V}
+	# `elements`: unique sorted list of elements in the relation
+	# `repr`: maps indices of `elements` to the index of
+	# the smallest element in the class.
+	elements::Vector{V}
+	repr_index::Vector{J}
+	nclasses::Int
+end
+@inline elements(eqv::EquivalenceStructure) = eqv.elements
+@inline nclasses(eqv::EquivalenceStructure) = eqv.nclasses
+"""    representative_index(eqv, i)
+
+`j` such that `representative(eqv, element[i]) = element[j]."""
+@inline representative_index(eqv::EquivalenceStructure, i) = eqv.repr_index[i]
+@inline Base.isempty(eqv::EquivalenceStructure) = isempty(elements(eqv))
+
+"""    try_equivalence_structure([J = Int32,] relation)
+
+Builds a sparse equivalence structure given by the pairs in `relation`.
+Returns `nothing` if `relation` is empty or merges no elements
+(i.e. entirely in the diagonal)."""
+try_equivalence_structure(relation) = try_equivalence_structure(Int32, relation)
+function try_equivalence_structure(::Type{J}, relation) where{J<:Integer}
+	rel_flat = [x for pair in relation for x in pair]
+	isempty(rel_flat) && return nothing
+	# first factor out the type of the elements;
+	# that is, given the relation R ⊂ X²,
+	# build a bijection U = ⟦1,n⟧ ≈ X and the corresponding relation R' ⊂ U².
+	# Here, `elements` is U ≈ X, and `partition(idx, 2)` is R'.
+	elements, idx = uniquenames(J, rel_flat)
+	# Now compute the least representatives for each class in R':
+	nclasses, repr_index = try_least_repr(J, length(elements),
+		Iterators.partition(idx, 2))
+	isnothing(repr_index) && return nothing
+	return EquivalenceStructure{J,eltype(elements)}(elements, repr_index,
+		nclasses)
+end
+"""    representative(eqv::EquivalenceStructure, x)
+
+Returns the smallest element of the class of `x`,
+or `x` itself if it does not belong to the relation."""
+@inline function representative(eqv::EquivalenceStructure, x)
+	i = searchsorted(eqv.elements, x)
+	isempty(i) && return x
+	return eqv.elements[eqv.repr_index[first(i)]]
+end
+
 #  """   lowest_representatives(relation, elements)
 #  
 #  Given a unique+sorted vector `labels` and a list of relations
@@ -422,7 +504,8 @@ Base.@propagate_inbounds choose_root(u::LevelStructure, r1, r2) =
 #  	end
 #  	return labels[firstindex[r]]
 #  end
-#  #««1 `EquivalenceStructure` -- old code, kept in case we find a use for it
+#»»1
+#««1 `EquivalenceStructure` -- old code, kept in case we find a use for it
 #  """    EquivalenceStructure
 #  
 #  Equivalence structure for arbitrary (sortable) objects. Useful methods:
@@ -533,6 +616,7 @@ Base.@propagate_inbounds choose_root(u::LevelStructure, r1, r2) =
 #  	return elements(eqv), collect(values(representatives(eqv)))
 #  end
 
+#»»1
 #»»1
 end # module EquivalenceStructures
 

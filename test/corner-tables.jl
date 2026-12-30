@@ -144,7 +144,7 @@ end
 	@test Integer.(CT.apex.(Ref(t), CT.Corner.(Int32.(1:3)))) == [2, 6, 3]
 end
 
-@testset "Output-sensitive replace_faces!" begin
+@testset "replace_faces!" begin
 	# 1. Closed octahedron (6 vertices, 8 faces): subdivide face 1 around new vertex 7
 	pts_oct = [
 		SA[1., 0., 0.], SA[-1., 0., 0.],
@@ -198,3 +198,71 @@ end
 	@test CT.nfaces(t_nm) == 4
 end
 
+@testset "merge_vertices!" begin
+	# 1. No-op merges (empty or diagonal pairs)
+	pts_quad = [
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[1., 1., 0.], SA[0., 1., 0.],
+	]
+	t_noop = CT.CornerTable(pts_quad, [(1, 2, 3), (1, 3, 4)], [10, 20])
+	@test CT.merge_vertices!(t_noop, Tuple{Int,Int}[]) === nothing
+	@test CT.merge_vertices!(t_noop, [(2, 2), (4, 4)]) === nothing
+	check_invariants(t_noop)
+
+	# 2. Welding two disjoint triangles along a shared edge (1, 3) <-> (4, 5)
+	t1 = CT.CornerTable([SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.]], [(1, 2, 3)])
+	t2 = CT.CornerTable([SA[0., 0., 0.], SA[0., 1., 0.], SA[-1., 0., 0.]], [(1, 2, 3)])
+	t_weld = cat(t1, t2) # vertices: 1..3 from t1, 4..6 from t2
+	res_weld = CT.merge_vertices!(t_weld, [(1, 4), (3, 5)])
+	check_invariants(t_weld)
+	@test CT.nvertices(t_weld) == 4
+	@test CT.nfaces(t_weld) == 2
+	@test CT.nfans(t_weld) == 4
+	names_w, target_w = res_weld
+	@test Integer.(names_w) == [1, 3, 4, 5]
+	@test Integer.(target_w) == [1, 3, 1, 3]
+	# Interior edge between the two welded faces is now simple (not boundary)
+	@test any(CT.issimple, t_weld.opposite)
+
+	# 3. Pinch vertex creation: merge opposite vertices 2 and 4 of two triangles
+	#    (1, 2, 3) and (4, 5, 6) -> vertex 2 gets two separate fans!
+	pts_pinch = [
+		SA[-1., 0., 0.], SA[0., 0., 0.], SA[0., 1., 0.],
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., -1., 0.],
+	]
+	t_pinch = CT.CornerTable(pts_pinch, [(1, 2, 3), (4, 5, 6)], [100, 200])
+	res_pinch = CT.merge_vertices!(t_pinch, [(4, 2)])
+	check_invariants(t_pinch)
+	@test CT.nvertices(t_pinch) == 5
+	@test CT.nfaces(t_pinch) == 2
+	@test CT.nfans(t_pinch) == 6
+	@test length(collect(CT.fans(t_pinch, CT.Vertex(Int32(2))))) == 2
+	@test sort(t_pinch.attr) == [100, 200]
+
+	# 4. Edge collapse + tail-vertex relocation:
+	#    Strip of 4 triangles on 6 vertices; merge edge (1, 2) -> collapses f1=(1,2,3),
+	#    deletes vertex 2, and shifts tail vertex 6 into slot 2!
+	pts_strip = [
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[0.5, 1., 0.],
+		SA[1.5, 1., 0.], SA[2., 0., 0.], SA[2.5, 1., 0.],
+	]
+	faces_strip = [(1, 2, 3), (2, 4, 3), (2, 5, 4), (5, 6, 4)]
+	t_strip = CT.CornerTable(copy(pts_strip), faces_strip, [10, 20, 30, 40])
+	res_strip = CT.merge_vertices!(t_strip, [(2, 1)])
+	check_invariants(t_strip)
+	@test CT.nvertices(t_strip) == 5
+	@test CT.nfaces(t_strip) == 3
+	@test sort(t_strip.attr) == [20, 30, 40] # face 1 collapsed & dropped
+	names_s, target_s = res_strip
+	@test Integer.(names_s) == [1, 2]
+	@test Integer.(target_s) == [1, 1]
+	# Former vertex 6 (site [2.5, 1.0, 0.0]) now lives at vertex 2
+	@test CT.site(t_strip, CT.Vertex(Int32(2))) == SA[2.5, 1., 0.]
+
+	# 5. Attribute-less (NothingVector) merge
+	t_noattr = CT.CornerTable(copy(pts_strip), faces_strip)
+	CT.merge_vertices!(t_noattr, [(1, 2), (5, 6)])
+	check_invariants(t_noattr)
+	@test CT.nvertices(t_noattr) == 4
+	@test CT.nfaces(t_noattr) == 2
+	@test t_noattr.attr isa CT.NothingVector
+end
