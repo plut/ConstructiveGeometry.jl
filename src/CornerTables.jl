@@ -61,7 +61,7 @@ function compact_indices!(f, indices::AbstractVector{T}, n::Integer) where{T}
 	return Integer(cursor)
 end
 
-#««1 Data structure
+#««1 Data structures
 #««2 `RepeatVector`
 """    RepeatVector{T}
 
@@ -216,8 +216,6 @@ end
 	return t
 end
 @inline ncorners(t::CornerTable) = indextype(t)(length(t.opposite))
-@inline allcorners(t::CornerTable{J}) where{J} =
-	reinterpret(Corner{J}, one(J):J(ncorners(t)))
 @inline nfaces(t::CornerTable) = indextype(t)(fld(length(t.opposite), 3))
 @inline function _nfaces!(t::CornerTable, n, new_attrs)
 	f = indextype(t)(n)
@@ -850,11 +848,10 @@ builds the edge and fan connectivity of the table. Returns the table.
 
 Complexity is linear in the number of *pre-existing* vertices of the table.
 Don't use this for adding a few triangles to a big table!"""
-function link_edges_vertexsort!(t::CornerTable{J}, triangles,
-		start::Corner{J} = Corner(zero(J)), seams = Seams{J}()) where{J}
-	nv, nc = nvertices(t), ncorners(t)
-	nv == 0 && return t
-	triangles = maybe_collect(NTuple{3,J}, triangles)
+function link_edges_vertexsort!(t::CornerTable{J},
+		triangles::AbstractVector{NTuple{3,J}}, start::Corner{J} = Corner(zero(J)),
+		seams::Seams{J} = Seams{J}()) where{J}
+	nvertices(t) == 0 && return t
 
 	perm = sizehint!(Int[], 16)
 	for (vmax_list, corner_list) in edges_by_vmin(t, triangles, start, seams)
@@ -907,7 +904,7 @@ function append_faces!(t::CornerTable{J}, triangles,
 	if isnothing(method)
 		# vertex method is faster for building a new table;
 		# edge method is better for updating an existing one:
-		method = (iszero(old_nf) ? :vertex : :edge)
+		method = length(triangles) > 32 ? :vertex : :edge
 	end
 	if method == :vertex
 		link_edges_vertexsort!(t, triangles, start, seams)
@@ -1041,9 +1038,9 @@ end
 Unlinks radial `opposite` cycles from the edges of `del_faces`.
 Compacts the table by swapping with the end positions.
 Returns the list of corners touched by the face deletions.
-"""
+
+Assumes `del_faces` is already a uniquesorted vector."""
 function unlink_faces!(t::CornerTable{J}, del_faces, seams) where{J}
-	del_faces = uniquesort!(maybe_collect(Face{J}, del_faces))
 	isempty(del_faces) && return
 	
 	# `seams` contains all the corners from the detached vertices,
