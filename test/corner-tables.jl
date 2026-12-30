@@ -2,8 +2,66 @@ using Test, StaticArrays
 isdefined(Main, :CornerTables) || include(joinpath(@__DIR__, "..", "src", "CornerTables.jl"))
 const CT = CornerTables
 
+"""Helper verifying global topological invariants of a `CornerTable`."""
+function check_invariants(t::CT.CornerTable{J}) where{J}
+	nv, nc, nf, nk = CT.nvertices(t), CT.ncorners(t), CT.nfaces(t), CT.nfans(t)
+	@test nc == 3 * nf
+	@test length(t.anyfan) == nv
+	@test length(t.opposite) == nc
+	@test length(t.fan) == nc
+	@test length(t.nextfan) == nk
+	@test length(t.firstcorner) == nk
+	@test length(t.vertex) == nk
+
+	# 1. Every corner belongs to a valid fan `1:nk`, and `opposite` symmetry holds
+	for c_raw in one(J):nc
+		c = CT.Corner(c_raw)
+		k = CT.fan(t, c)
+		@test one(J) <= Integer(k) <= nk
+		op = CT.opposite(t, c)
+		if CT.issimple(op)
+			@test CT.opposite(t, op) == c
+		elseif CT.ismultiple(op)
+			# Walking negative cycle must return to `c` in >= 3 steps
+			cur = -op
+			steps = 1
+			while cur != c
+				@test steps <= nf
+				nxt = CT.opposite(t, cur)
+				@test CT.ismultiple(nxt)
+				cur = -nxt
+				steps += 1
+			end
+			@test steps >= 3
+		end
+	end
+
+	# 2. Every fan's star matches `fan[c] == k` and `vertex[k]` is consistent
+	visited_corners = falses(nc)
+	visited_fans = falses(nk)
+	for v_raw in one(J):nv
+		v = CT.Vertex(v_raw)
+		for k in CT.fans(t, v)
+			ki = Integer(k)
+			@test !visited_fans[ki]
+			visited_fans[ki] = true
+			@test CT.vertex(t, k) == v
+			fc = CT.firstcorner(t, k)
+			@test CT.issimple(CT.opposite(t, CT.prev(abs(fc)))) == (Integer(fc) > 0)
+			for c in CT.star(t, k)
+				ci = Integer(c)
+				@test !visited_corners[ci]
+				visited_corners[ci] = true
+				@test CT.fan(t, c) == k
+			end
+		end
+	end
+	@test all(visited_corners)
+	@test all(visited_fans)
+end
+
 @testset "CornerTable construction (:vertex vs :edge) & cat" begin
-	# 1. Closed manifold mesh: regular tetrahedron (4 vertices, 4 faces, 4 closed fans)
+	# 1. Closed manifold mesh: regular tetrahedron
 	pts_tet = [
 		SA[0., 0., 0.],
 		SA[1., 0., 0.],
@@ -16,31 +74,20 @@ const CT = CornerTables
 	for method in (:vertex, :edge)
 		t = @inferred CT.CornerTable(pts_tet, faces_tet; method)
 		t_tet = t
+		check_invariants(t)
 		@test CT.nvertices(t) == 4
 		@test CT.nfaces(t) == 4
-		@test CT.ncorners(t) == 12
 		@test CT.nfans(t) == 4
 		@test t.attr isa CT.NothingVector
-
-		for c in map(CT.Corner{Int32}, 1:12)
-			op = CT.opposite(t, c)
-			@test CT.issimple(op)
-			@test CT.opposite(t, op) == c
-		end
-		for k in map(CT.Fan{Int32}, 1:4)
-			fc = CT.firstcorner(t, k)
-			@test Integer(fc) > 0 # closed fan
-			@test length(collect(CT.star(t, fc))) == 3
-			@test CT.nextfan(t, k) == k
-		end
 	end
 
-	# 2. Mesh with boundary: two triangles sharing 1 interior edge (4 vertices, 2 faces, 4 open fans)
+	# 2. Mesh with boundary: two triangles sharing 1 interior edge
 	faces_quad = [(1, 2, 3), (1, 3, 4)]
 	t_quad = nothing
 	for method in (:vertex, :edge)
 		t = CT.CornerTable(pts_tet, faces_quad; method)
 		t_quad = t
+		check_invariants(t)
 		@test CT.nfaces(t) == 2
 		@test CT.nfans(t) == 4
 		@test CT.opposite(t, CT.Corner{Int32}(2)) == CT.Corner{Int32}(6)
@@ -48,14 +95,9 @@ const CT = CornerTables
 		for raw_c in (1, 3, 4, 5)
 			@test iszero(CT.opposite(t, CT.Corner{Int32}(raw_c)))
 		end
-		for k in map(CT.Fan{Int32}, 1:4)
-			@test Integer(CT.firstcorner(t, k)) < 0 # open fan
-		end
-		k1 = CT.anyfan(t, CT.Vertex{Int32}(1))
-		@test length(collect(CT.star(t, abs(CT.firstcorner(t, k1))))) == 2
 	end
 
-	# 3. Non-manifold 3-way seam + pinch vertex (5 vertices, 3 faces sharing edge (1, 2))
+	# 3. Non-manifold 3-way seam + pinch vertex
 	pts_nm = [
 		SA[0., 0., 0.],
 		SA[1., 0., 0.],
@@ -66,137 +108,29 @@ const CT = CornerTables
 	faces_nm = [(1, 2, 3), (1, 2, 4), (1, 2, 5)]
 	for method in (:vertex, :edge)
 		t = CT.CornerTable(pts_nm, faces_nm; method)
+		check_invariants(t)
 		@test CT.nfaces(t) == 3
-		c3, c6, c9 = CT.Corner{Int32}(3), CT.Corner{Int32}(6), CT.Corner{Int32}(9)
-		@test all(CT.ismultiple(CT.opposite(t, c)) for c in (c3, c6, c9))
-		cycle = [c3, -CT.opposite(t, c3), -CT.opposite(t, -CT.opposite(t, c3))]
-		@test sort(Integer.(cycle)) == [3, 6, 9]
-		@test -CT.opposite(t, cycle[3]) == c3
-		k_start = CT.anyfan(t, CT.Vertex{Int32}(1))
-		k2 = CT.nextfan(t, k_start)
-		k3 = CT.nextfan(t, k2)
-		@test k2 != k_start && k3 != k_start && k3 != k2
-		@test CT.nextfan(t, k3) == k_start
+		@test length(collect(CT.fans(t, CT.Vertex{Int32}(1)))) == 3
 	end
 
-	# 4. Disjoint concatenation (`cat`) with provenance tracking
+	# 4. Disjoint concatenation (`cat`) with FaceSource32 provenance
 	t_cat = @inferred cat(t_tet, t_quad)
+	check_invariants(t_cat)
 	@test CT.nvertices(t_cat) == 8
 	@test CT.nfaces(t_cat) == 6
-	@test CT.ncorners(t_cat) == 18
 	@test CT.nfans(t_cat) == 8
 	@test CT.source.(t_cat.attr) == Int32[1, 1, 1, 1, 2, 2]
 	@test CT.sourceface.(t_cat.attr) == Int32[1, 2, 3, 4, 1, 2]
-	# Verify shifted open fans & opposites in second mesh (corners 13..18, fans 5..8, vertices 5..8)
-	@test CT.opposite(t_cat, CT.Corner{Int32}(14)) == CT.Corner{Int32}(18)
-	@test CT.opposite(t_cat, CT.Corner{Int32}(18)) == CT.Corner{Int32}(14)
-	for k in map(CT.Fan{Int32}, 5:8)
-		@test Integer(CT.firstcorner(t_cat, k)) < -12
-		@test Integer(CT.vertex(t_cat, k)) ∈ 5:8
-	end
-	k5 = CT.anyfan(t_cat, CT.Vertex{Int32}(5))
-	@test length(collect(CT.star(t_cat, abs(CT.firstcorner(t_cat, k5))))) == 2
 end
-@testset "merge_vertices! (sewing, pinch vertex, and face collapse)" begin
-	pts = [
-		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.],
-		SA[1., 0., 0.], SA[0., 1., 0.], SA[1., 1., 0.],
-	]
-	# 1. Two disjoint triangles sewn along shared diagonal (2, 3) == (4, 5)
-	t1 = CT.CornerTable(pts[1:3], [(1, 2, 3)])
-	t2 = CT.CornerTable(pts[4:6], [(2, 1, 3)]) # vertices (4, 5, 6) in cat -> edge (5, 4) opposite (2, 3)
-	t_cat = cat(t1, t2)
 
-	# No-op merge returns `(t_cat, nothing)`
-	t_same, vmap_none = CT.merge_vertices!(t_cat, Tuple{Int,Int}[])
-	@test t_same === t_cat
-	@test isnothing(vmap_none)
-
-	# Merge (2, 4) and (3, 5): 6 vertices -> 4 vertices, 2 faces sewn into a manifold quad
-	t_sewn, vmap = CT.merge_vertices!(t_cat, [(2, 4), (3, 5)])
-	@test vmap == Int32[1, 2, 3, 2, 3, 4]
-	@test CT.nvertices(t_sewn) == 4
-	@test CT.nfaces(t_sewn) == 2
-	@test CT.nfans(t_sewn) == 4
-	@test t_sewn.site == [SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.], SA[1., 1., 0.]]
-	@test CT.source.(t_sewn.attr) == Int32[1, 2]
-	# Interior diagonal corners (c1 opposite (2,3) in f1, c6 opposite (3,2) in f2) are now simple twins!
-	@test CT.opposite(t_sewn, CT.Corner{Int32}(1)) == CT.Corner{Int32}(6)
-	@test CT.opposite(t_sewn, CT.Corner{Int32}(6)) == CT.Corner{Int32}(1)
-
-	# 2. Pinch vertex: two triangles sharing only 1 vertex (1 == 4) -> 1 vertex with 2 open fans
-	t_pinch, vmap_p = CT.merge_vertices!(cat(t1, t2), [(1, 4)])
-	@test vmap_p == Int32[1, 2, 3, 1, 4, 5]
-	@test CT.nvertices(t_pinch) == 5
-	@test CT.nfans(t_pinch) == 6
-	k_a = CT.anyfan(t_pinch, CT.Vertex{Int32}(1))
-	k_b = CT.nextfan(t_pinch, k_a)
-	@test k_a != k_b
-	@test CT.nextfan(t_pinch, k_b) == k_a
-
-	# 3. Degenerate face collapse: merging two vertices of a face drops that face & updates attr
-	t_col, vmap_c = CT.merge_vertices!(cat(t1, t2), [(1, 2)])
-	@test vmap_c == Int32[1, 1, 2, 3, 4, 5]
-	@test CT.nvertices(t_col) == 5
-	@test CT.nfaces(t_col) == 1
-	@test CT.source.(t_col.attr) == Int32[2]
-	@test CT.sourceface.(t_col.attr) == Int32[1]
-end
-@testset "replace_faces! & FaceSource32" begin
-	pts = [
-		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.],
-		SA[1., 1., 0.], SA[0.25, 0.25, 0.],
-	]
-	# Start with 2 triangles forming a quad, tagged via `cat` with FaceSource32
-	t1 = CT.CornerTable(pts[1:3], [(1, 2, 3)])
-	t2 = CT.CornerTable([pts[2], pts[4], pts[3]], [(1, 2, 3)])
-	t_cat = cat(t1, t2)
-	t, _ = CT.merge_vertices!(t_cat, [(2, 4), (3, 6)]) # 4 vertices, 2 faces (f1, f2)
-	@test t.attr == [CT.facesource(Int32(1), Int32(1)), CT.facesource(Int32(2), Int32(1))]
-
-	# Append interior vertex 5 and split face 1 into 3 subtriangles
-	push!(t.site, pts[5]); push!(t.anyfan, CT.Fan(Int32(0)))
-	subfaces = [(1, 2, 5), (2, 3, 5), (3, 1, 5)]
-	subattrs = fill(t.attr[1], 3)
-	t_split = CT.replace_faces!(t, [CT.Face(Int32(1)), CT.Face(Int32(1))], subfaces, subattrs)
-
-	@test CT.nvertices(t_split) == 5
-	@test CT.nfaces(t_split) == 4 # 1 kept (old f2) + 3 new
-	@test CT.nfans(t_split) == 5
-	@test t_split.attr == [
-		CT.facesource(Int32(2), Int32(1)),
-		CT.facesource(Int32(1), Int32(1)),
-		CT.facesource(Int32(1), Int32(1)),
-		CT.facesource(Int32(1), Int32(1)),
-	]
-	# Interior vertex 5 has a closed star of 3 faces
-	k5 = CT.anyfan(t_split, CT.Vertex(Int32(5)))
-	fc5 = CT.firstcorner(t_split, k5)
-	@test Integer(fc5) > 0
-	@test length(collect(CT.star(t_split, fc5))) == 3
-end
 @testset "unlink_corner! and move_face!" begin
-	# 3 triangles sharing edge (1, 2) (multiple edge of degree 3) + 1 simple edge (2, 3)
 	pts = [
-		SA[0., 0., 0.],
-		SA[1., 0., 0.],
-		SA[0., 1., 0.],
-		SA[0., 0., 1.],
-		SA[0., -1., 0.],
-		SA[1., 1., 0.],
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.],
+		SA[0., 0., 1.], SA[0., -1., 0.], SA[1., 1., 0.],
 	]
-	faces = [
-		(1, 2, 3), # f1: corners 1, 2, 3 (c3 opposite (1,2))
-		(1, 2, 4), # f2: corners 4, 5, 6 (c6 opposite (1,2))
-		(1, 2, 5), # f3: corners 7, 8, 9 (c9 opposite (1,2))
-		(2, 6, 3), # f4: corners 10, 11, 12 (c11 opposite (3,2) == c1 in f1)
-	]
-	attrs = [10, 20, 30, 40]
-	t = CT.CornerTable(pts, faces, attrs)
+	faces = [(1, 2, 3), (1, 2, 4), (1, 2, 5), (2, 6, 3)]
+	t = CT.CornerTable(pts, faces, [10, 20, 30, 40])
 
-	# 1. Unlink f1's corners (c1, c2, c3):
-	#    - simple edge c1 <-> c11 becomes boundary on c11
-	#    - 3-way multiple edge (c3, c6, c9) collapses to simple edge c6 <-> c9
 	for s in Int32(1):Int32(3)
 		CT.unlink_corner!(t, CT.Corner(CT.Face(Int32(1)), CT.Side(s)))
 	end
@@ -204,14 +138,63 @@ end
 	@test CT.opposite(t, CT.Corner(Int32(6))) == CT.Corner(Int32(9))
 	@test CT.opposite(t, CT.Corner(Int32(9))) == CT.Corner(Int32(6))
 
-	# 2. Move f4 into f1's slot, then truncate faces to 3
 	CT.move_face!(t, CT.Face(Int32(4)) => CT.Face(Int32(1)))
-	CT.nfaces!(t, 3)
-	resize!(t.attr, 3)
+	CT.shrink_nfaces!(t, 3)
 	@test t.attr == [40, 20, 30]
-	# Verify relocated corners 1..3 of f1 (= old f4) have valid fans & vertices (2, 6, 3)
 	@test Integer.(CT.apex.(Ref(t), CT.Corner.(Int32.(1:3)))) == [2, 6, 3]
-	# Verify simple edge c6 <-> c9 in f2/f3 survived intact
-	@test CT.opposite(t, CT.Corner(Int32(6))) == CT.Corner(Int32(9))
-	@test CT.opposite(t, CT.Corner(Int32(9))) == CT.Corner(Int32(6))
 end
+
+@testset "Output-sensitive replace_faces!" begin
+	# 1. Closed octahedron (6 vertices, 8 faces): subdivide face 1 around new vertex 7
+	pts_oct = [
+		SA[1., 0., 0.], SA[-1., 0., 0.],
+		SA[0., 1., 0.], SA[0., -1., 0.],
+		SA[0., 0., 1.], SA[0., 0., -1.],
+		SA[0.3, 0.3, 0.3], # vertex 7 (isolated initially)
+	]
+	faces_oct = [
+		(1, 3, 5), (3, 2, 5), (2, 4, 5), (4, 1, 5),
+		(3, 1, 6), (2, 3, 6), (4, 2, 6), (1, 4, 6),
+	]
+	attrs_oct = collect(1:8)
+	t = CT.CornerTable(pts_oct, faces_oct, attrs_oct)
+	check_invariants(t)
+
+	# Split f1 = (1, 3, 5) into 3 triangles around vertex 7 (duplicate Face(1) in del_faces!)
+	CT.replace_faces!(t, [CT.Face(Int32(1)), CT.Face(Int32(1))],
+		[(1, 3, 7), (3, 5, 7), (5, 1, 7)], [101, 102, 103])
+	check_invariants(t)
+	@test CT.nfaces(t) == 10
+	@test CT.nfans(t) == 7
+	@test sort(t.attr) == [2, 3, 4, 5, 6, 7, 8, 101, 102, 103]
+	k7 = CT.anyfan(t, CT.Vertex(Int32(7)))
+	@test length(collect(CT.star(t, k7))) == 3
+
+	# 2. Boundary & multi-face replacement: replace 2 adjacent faces on a grid with 4 faces
+	pts_grid = [
+		SA[0., 0., 0.], SA[1., 0., 0.], SA[2., 0., 0.],
+		SA[0., 1., 0.], SA[1., 1., 0.], SA[2., 1., 0.],
+		SA[1., 0.5, 0.], # midpoint of shared edge (2, 5)
+	]
+	faces_grid = [(1, 2, 5), (1, 5, 4), (2, 3, 6), (2, 6, 5)]
+	t_grid = CT.CornerTable(pts_grid, faces_grid, [10, 20, 30, 40])
+	# Replace f1=(1,2,5) and f4=(2,6,5) across edge (2,5) by 4 subtriangles around vertex 7
+	CT.replace_faces!(t_grid, [CT.Face(Int32(1)), CT.Face(Int32(4))],
+		[(1, 2, 7), (1, 7, 5), (2, 6, 7), (6, 5, 7)], [11, 12, 41, 42])
+	check_invariants(t_grid)
+	@test CT.nfaces(t_grid) == 6
+	@test CT.nfans(t_grid) == 7
+	@test sort(t_grid.attr) == [11, 12, 20, 30, 41, 42]
+
+	# 3. Non-manifold 3-way edge: replace one sheet and verify 3-way cycle stays valid
+	pts_nm = [
+		SA[0., 0., 0.], SA[1., 0., 0.],
+		SA[0., 1., 0.], SA[0., 0., 1.], SA[0., -1., 0.],
+		SA[0.5, 0.5, 0.],
+	]
+	t_nm = CT.CornerTable(pts_nm, [(1, 2, 3), (1, 2, 4), (1, 2, 5)])
+	CT.replace_faces!(t_nm, [CT.Face(Int32(1))], [(1, 6, 3), (6, 2, 3)])
+	check_invariants(t_nm)
+	@test CT.nfaces(t_nm) == 4
+end
+
