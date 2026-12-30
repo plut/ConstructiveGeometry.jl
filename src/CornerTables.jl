@@ -509,7 +509,7 @@ struct Seams{J}
 	detached::Vector{Tuple{Corner{J},Vertex{J}}}
 	unlinked::Vector{Corner{J}}
 	@inline Seams{J}() where{J} =
-		new{J}(Pair{Corner{J},Vertex{J}}[], Corner{J}[])
+		new{J}(Tuple{Corner{J},Vertex{J}}[], Corner{J}[])
 end
 @inline Base.isempty(s::Seams) = isempty(s.detached)
 @inline function Base.sizehint!(s::Seams, nf)
@@ -564,6 +564,11 @@ end
 	end
 	sort!(s)
 end
+"iterator returning (c, v2, v3) for all unlinked vertices"
+@inline unlinked_edges(s::Seams{J}) where{J} =
+	(let (c2, c3) = next_prev(c)
+		(c, getvertex(s, c2), getvertex(s, c3)) end
+		for c in s.unlinked)
 
 #««2 Step 1. Initialization and allocation.
 # Naming scheme:
@@ -630,7 +635,8 @@ over the 3 sides fo each triangle will be unrolled.
 """
 @inline function for_canon_edges(f, triangles)
 	j = 0
-	@inbounds for (v1, v2, v3) in triangles
+	@inbounds for (u1, u2, u3) in triangles
+		v1, v2, v3 = Vertex(u1), Vertex(u2), Vertex(u3)
 		if v2 ≥ v3
 			f(v3, v2, true, j+=1)
 			if v1 ≥ v3
@@ -663,10 +669,10 @@ end
 
 #««3 Edge-sorting algorithm
 # for two Int32, we pack in a single Int64, for simpler sorting:
-@inline edge_key(u::Int32, v::Int32) =
-	UInt64(UInt32(u)) << 32 | UInt64(UInt32(v))
+@inline edge_key(u::Vertex{Int32}, v::Vertex{Int32}) =
+	UInt64(UInt32(Integer(u))) << 32 | UInt64(UInt32(Integer(v)))
 # TODO: is it a good idea to use the same trick for (Int64,Int64)->Int128?
-@inline edge_key(u::Integer, v::Integer) = (u, v)
+@inline edge_key(u::Vertex, v::Vertex) = (Integer(u), Integer(v))
 
 """    KeyedCorners
 
@@ -698,7 +704,7 @@ Builds a `KeyedCorners` struct matching each corner with the opposite edge:
 """
 function keyed_corners(t::CornerTable{J}, start::Corner{J}, triangles,
 		seams::Seams{J}) where{J}
-	v0 = zero(J)
+	v0 = Vertex(zero(J))
 	n1 = length(triangles)
 	n2 = length(seams.unlinked)
 	keys = sizehint!(typeof(edge_key(v0, v0))[], 3*n1 + n2)
@@ -706,11 +712,8 @@ function keyed_corners(t::CornerTable{J}, start::Corner{J}, triangles,
 		push!(keys, edge_key(vmin, vmax))
 	end
 #  	cv_corners = sizehint!(Corner{J}[], n2)
-	for c in seams.unlinked
-		c2, c3 = next_prev(c) # guaranteed to be in `seams.detached`
-		v2 = getvertex(seams, c2) # can't be zero
-		v3 = getvertex(seams, c3) # can't be zero
-		push!(keys, v2 ≤ v3 ? edge_key(J(v2), J(v3)) : edge_key(J(v3), J(v2)))
+	for (c, v2, v3) in unlinked_edges(seams)
+		push!(keys, v2 ≤ v3 ? edge_key(v2, v3) : edge_key(v3, v2))
 #  		push!(cv_corners, c)
 	end
 
@@ -748,7 +751,97 @@ function link_edges_edgesort!(t::CornerTable{J}, triangles,
 	link_corners!(t, kc)
 end
 #««3 Vertex-sorting algorithm
-# (Expected to be the faster method!)
+# (Expected to be the faster method for building a new table)
+"""    EdgesByVmin
+
+Groups together all edges sharing the same `vmin`,
+allowing per-vmin iteration."""
+struct EdgesByVmin{J}
+	edgecount::Vector{J}
+	vmax::Vector{Vertex{J}}
+	corner::Vector{Corner{J}}
+	# temporary, used only for building
+	vmin::Vector{Vertex{J}}
+	cursor::Vector{J}
+end
+
+"""    vmins_vertices
+Collects all vertices appearing in both `triangles` and `seams.detached`."""
+@inline function vmins_vertices(::Type{J}, triangles, seams::Seams) where{J}
+	vertices = sizehint!(Vertex{J}[],
+		3*length(triangles) + length(seams.detached))
+	for (v1, v2, v3) in triangles
+		push!(vertices, Vertex(J(v1)), Vertex(J(v2)), Vertex(J(v3)))
+	end
+	for (_, v) in seams.detached
+		push!(vertices, v)
+	end
+	return uniquesort!(vertices)
+end
+
+@inline vmin_index(ev::EdgesByVmin{J}, v::Vertex) where{J} =
+	J(searchsortedfirst(ev.vmin, v))
+
+@inline function add_edge!(ev::EdgesByVmin{J},
+	vmin::Vertex{J}, vmax::Vertex{J}, rev::Bool, c::Corner{J}) where{J}
+	i = vmin_index(ev, vmin)
+	ni = ev.cursor[i] + one(J); ev.cursor[i] = ni
+	ev.vmax[ni] = rev ? -vmax : vmax
+	ev.corner[ni] = c
+end
+
+"""    edges_by_vmin(t, triangles, start, seams)
+
+Reads incoming edges (from `triangles`, aligned with corners from `start`;
+and from `seams`), and yields views sharing the same `vmin`."""
+function edges_by_vmin(t::CornerTable{J}, triangles,
+		start::Corner{J} = Corner(zero(J)), seams = Seams{J}()) where{J}
+
+	# build the (deduplicated) set of all vertices to be attached
+	vmins = vmins_vertices(J, triangles, seams)
+	n = 3*length(triangles) + length(seams.unlinked)
+
+	ev = EdgesByVmin{J}(
+		zeros(J, length(vmins)), # edgecount
+		Vector{Vertex{J}}(undef, n), # vmax
+		Vector{Corner{J}}(undef, n), # corner
+		vmins,
+		Vector{J}(undef, length(vmins)), # cursor
+	)
+
+	# count how many edges from each min-vertex
+	for_canon_edges(triangles) do vmin, _, _, _
+		@inbounds ev.edgecount[vmin_index(ev, vmin)]+= J(1)
+	end
+
+	for (c, v2, v3) in unlinked_edges(seams)
+		@inbounds ev.edgecount[vmin_index(ev, min(v2, v3))]+= J(1)
+	end
+	cumsum!(ev.edgecount, ev.edgecount)
+
+	# collect vmax targets, and corresponding corners, from each min-vertex
+	if n > 0
+		ev.cursor[1] = zero(J)
+		@view(ev.cursor[2:end]).= @view(ev.edgecount[1:end-1])
+	end
+	for_canon_edges(triangles) do vmin, vmax, rev, j
+		add_edge!(ev, vmin, vmax, rev,  start + j)
+	end
+
+	for (c, v2, v3) in unlinked_edges(seams)
+		vmin, vmax, rev = v2 > v3 ? (v3, v2, true) : (v2, v3, false)
+		add_edge!(ev, vmin, vmax, rev, c)
+	end
+
+	return ev
+end
+
+function Base.iterate(ev::EdgesByVmin{J}, i = 1) where{J}
+	i > length(ev.edgecount) && return nothing
+	s = isone(i) ? one(J) : @inbounds ev.edgecount[i-1] + one(J)
+	range = s:ev.edgecount[i]
+	return ((@view(ev.vmax[range]), @view(ev.corner[range])), i+1)
+end
 # TODO, split this huge function in two
 """    link_edges_vertexsort!(t, triangles)
 
@@ -757,46 +850,20 @@ builds the edge and fan connectivity of the table. Returns the table.
 
 Complexity is linear in the number of *pre-existing* vertices of the table.
 Don't use this for adding a few triangles to a big table!"""
-function link_edges_vertexsort!(t::CornerTable{J}, triangles) where{J}
+function link_edges_vertexsort!(t::CornerTable{J}, triangles,
+		start::Corner{J} = Corner(zero(J)), seams = Seams{J}()) where{J}
 	nv, nc = nvertices(t), ncorners(t)
 	nv == 0 && return t
 	triangles = maybe_collect(NTuple{3,J}, triangles)
 
-	# Step 1: count number of edges attached to each min-vertex
-	edgecount = zeros(J, nv)
-	for_canon_edges(triangles) do vmin, _, _, _
-		edgecount[vmin]+= one(J)
-	end
-	cumsum!(edgecount, edgecount)
-	# Step 2: group all the destination (max) vertices and corner indices
-	# by min-vertex
-	dest = Vector{Vertex{J}}(undef, nc)
-	corner = Vector{Corner{J}}(undef, nc)
-	# `cursor` maps a vmin vertex to the index in the above arrays
-	# at which we can start writing:
-	cursor = similar(edgecount)
-	cursor[1] = zero(J); @view(cursor[2:end]).= @view(edgecount[1:end-1])
-	for_canon_edges(triangles) do vmin, vmax, rev, j
-		i = (cursor[vmin]+= one(J))
-		dest[i] = Vertex(rev ? -vmax : vmax)
-		corner[i] = Corner(J(j))
-	end
-
-	# Step 3: for each min-vertex, sort the view of max-vertices
 	perm = sizehint!(Int[], 16)
-	imin = 1
-	for (vmin, imax) in pairs(edgecount)
-		vmin_range = imin:imax
-		vmin_dest = @view(dest[vmin_range])
-		vmin_corner = @view(corner[vmin_range])
-		
-		resize!(perm, length(vmin_range))
-		sortperm!(perm, vmin_dest; by=abs)
-		# group by runs of edges all pointing to the same destination:
-		for run in constant_runs(@view(vmin_dest[perm]); by=abs)
-			opposites!(t, @view(vmin_corner[@view(perm[run])]))
+	for (vmax_list, corner_list) in edges_by_vmin(t, triangles, start, seams)
+		isempty(vmax_list) && continue
+		resize!(perm, length(vmax_list))
+		sortperm!(perm, vmax_list; by = abs)
+		for range in constant_runs(@view(vmax_list[perm]); by = abs)
+			opposites!(t, @view(corner_list[@view(perm[range])]))
 		end
-		imin = imax+1
 	end
 	return t
 end
@@ -843,7 +910,7 @@ function append_faces!(t::CornerTable{J}, triangles,
 		method = (iszero(old_nf) ? :vertex : :edge)
 	end
 	if method == :vertex
-		link_edges_vertexsort!(t, triangles)
+		link_edges_vertexsort!(t, triangles, start, seams)
 	elseif method == :edge
 		link_edges_edgesort!(t, triangles, start, seams)
 	else
