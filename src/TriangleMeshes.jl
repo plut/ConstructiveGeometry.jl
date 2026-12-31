@@ -1,3 +1,8 @@
+isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
+isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
+isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
+isdefined(@__MODULE__, :CornerTables) || include("CornerTables.jl")
+isdefined(@__MODULE__, :Triangulation) || include("Triangulation.jl")
 module TriangleMeshes
 using LinearAlgebra
 using StaticArrays

@@ -1,8 +1,7 @@
 isdefined(@__MODULE__, :BasicGeometry) || include("BasicGeometry.jl")
-isdefined(@__MODULE__, :Projectors) || include("Projectors.jl")
 isdefined(@__MODULE__, :NamedIndices) || include("NamedIndices.jl")
 isdefined(@__MODULE__, :EquivalenceStructures) || include("EquivalenceStructures.jl")
-# FIXME: see 41b9106 for basic ops (Co
+# FIXME: see 41b9106 for basic ops  (including some geometry)
 """    CornerTables
 
 Exports: `CornerTable` type.
@@ -67,7 +66,8 @@ end
 @NamedIndex Corner c
 @NamedIndex Fan k
 @NamedIndex Face f
-@NamedIndex Side s
+@NamedIndex Attr a
+#  @NamedIndex Side s
 """    ismultiple(corner)
 
 By convention, opposite corners are stored as:
@@ -80,33 +80,33 @@ By convention, opposite corners are stored as:
 
 @inline isisolated(k::Fan) = iszero(Integer(k))
 
-@inline function face_side(c::Corner)
-	n = Integer(c)
-	q, r = fldmod1(n, oftype(n, 3))
-	return Face(q), Side(r)
-end
+#  @inline function face_side(c::Corner)
+#  	n = Integer(c)
+#  	q, r = fldmod1(n, oftype(n, 3))
+#  	return Face(q), Side(r)
+#  end
 @inline function face(c::Corner)
 	n = Integer(c)
 	return Face(fld1(n, oftype(n, 3)))
 end
 @inline lastcorner(f::Face{J}) where{J} = Corner(J(3*Integer(f)))
-"""    for_sides(face) do c; ... end
+"""    for_corners(face) do c; ... end
 
 Unrolled iteration over the three sides of a face."""
-@inline function for_sides(g, f::Face{J}) where{J}
+@inline function for_corners(g, f::Face{J}) where{J}
 	c = lastcorner(f)
 	g(c); g(c-1); g(c-2)
 	return nothing
 end
-@inline function for_sides(g, f1::Face{J}, f2::Face{J}) where{J}
+@inline function for_corners(g, f1::Face{J}, f2::Face{J}) where{J}
 	c1, c2 = lastcorner(f1), lastcorner(f2)
 	g(c1, c2); g(c1-1, c2-1); g(c1-2, c2-2)
 	return nothing
 end
-@inline function Corner(f::Face, s::Side)
-	q, r = Integer(f), Integer(s)
-	return Corner(oftype(q, 3) * (q - one(q)) + r)
-end
+#  @inline function corner(f::Face, s::Side)
+#  	q, r = Integer(f), Integer(s)
+#  	return Corner(oftype(q, 3) * (q - one(q)) + r)
+#  end
 """    next(corner)
 
 Implicit storage. Cycles mod 3: 1→2→3→1, etc."""
@@ -133,8 +133,9 @@ end
 An enlarged corner table, storing the following data:
  - per vertex: its geometric site, and the index of any fan at this vertex;
  - per corner: the index of its opposite corner, and of the containing fan;
- - per fan: the index of the first edge, next fan, and the attached vertex.
- - per face: attribute data
+ - per fan: the index of the first edge, next fan, and the attached vertex;
+ - per face: an index to the attribute associated to this triangle;
+ - a global table of attributes (≈ logical faces).
 
 Sign conventions:
  - opposite edge < 0 signals a multiple edge (chained circularly).
@@ -150,8 +151,8 @@ struct CornerTable{J<:Signed,P,A}
 	nextfan::Vector{Fan{J}}
 	firstcorner::Vector{Corner{J}}
 	vertex::Vector{Vertex{J}}
-	# TODO. attribute per face, possibly indexing into a global attr table.
-	attr::Vector{A}
+	attr::Vector{Attr{J}}
+	attributes::Vector{A}
 end
 
 @inline CornerTable{J,P,A}(::UndefInitializer, nv, nf, nk) where{J,P,A} =
@@ -160,19 +161,13 @@ end
 		Vector{Corner{J}}(undef, 3nf), Vector{Fan{J}}(undef, 3nf),
 		Vector{Fan{J}}(undef, nk), Vector{Corner{J}}(undef, nk),
 			Vector{Vertex{J}}(undef, nk),
-		Vector{A}(undef, nf))
+		Vector{Attr{J}}(undef, nf), A[])
 
 @inline indextype(::Type{<:CornerTable{J}}) where{J} = J
 @inline indextype(::CornerTable{J}) where{J} = J
 @inline pointtype(::Type{<:CornerTable{J,P}}) where{J,P} = P
 @inline pointtype(::CornerTable{J,P}) where{J,P} = P
 @inline attrtype(::CornerTable{J,P,A}) where{J,P,A} = A
-@inline function check_attrtype(t::CornerTable, a)
-	eltype(a) ≠ attrtype(t) &&
-		_throw_argerror("need to pass attributes for the triangles, of type ",
-		attrtype(t))
-	return true
-end
 
 #««2 Storage
 @inline nvertices(t::CornerTable) = indextype(t)(length(t.site))
@@ -184,6 +179,7 @@ end
 end
 @inline ncorners(t::CornerTable) = indextype(t)(length(t.opposite))
 @inline nfaces(t::CornerTable) = indextype(t)(fld(length(t.opposite), 3))
+"**Sets** number of faces to n."
 @inline function _nfaces!(t::CornerTable, n, new_attrs)
 	f = indextype(t)(n)
 	m = oftype(f, 3)*f
@@ -193,11 +189,13 @@ end
 		resize!(t.attr, n)
 	else
 		append!(t.attr, new_attrs)
+		length(t.attr) ≠ n && _throw_argerror("Wrong number of attributes")
 	end
 	return t
 end
 @inline shrink_nfaces!(t::CornerTable, n) = _nfaces!(t, n, nothing)
 @inline grow_nfaces!(t::CornerTable, n, new_attrs) = _nfaces!(t, n, new_attrs)
+
 @inline nfans(t::CornerTable) = indextype(t)(length(t.nextfan))
 @inline function nfans!(t::CornerTable, n)
 	m = indextype(t)(n)
@@ -205,6 +203,35 @@ end
 	resize!(t.firstcorner, m)
 	resize!(t.vertex, m)
 	return t
+end
+
+"""    alloc_attributes!(t, n, attribute::A)
+
+Allocates the single attribute `A`, and returns an iterator returning
+`n` times the allocated index."""
+@inline function alloc_attributes!(t::CornerTable{J,P,A}, n::Integer,
+		attribute::A) where{J,P,A}
+	# single-attribute case:
+	push!(t.attributes, attribute)
+	return Iterators.repeated(Attr(J(length(t.attributes))), n)
+end
+# all methods need `where{J,P,A}` to make disambiguation clear:
+"""    alloc_attributes!(t, n, attr_ids:)
+
+Returns directly the `n` attribute indices `attr_ids`."""
+@inline alloc_attributes!(t::CornerTable{J,P,A}, n::Integer,
+	attr_ids) where{J,P,A} = Iterators.take(attr_ids, n)
+
+"""    alloc_attributes!(t, n, indices, attributes)
+
+Receives a list of new `attributes` and of `indices` indexing into that list.
+Allocates the new attributes and returns an iterator of `Attr{J}`
+pointing into the new attributes, matching the indices."""
+@inline function alloc_attributes!(t::CornerTable{J,P,A}, n::Integer,
+		indices, attributes) where{J,P,A}
+	old_na = length(t.attributes)
+	append!(t.attributes, attributes)
+	return Iterators.take((Attr(J(old_na + i)) for i in indices), n)
 end
 
 #««2 Accessors
@@ -228,9 +255,6 @@ end
 
 @inline attr(t::CornerTable, f::Face) = t.attr[Integer(f)]
 @inline attr!(t::CornerTable, f::Face, x) = t.attr[Integer(f)] = x
-@inline attrs!(t::CornerTable{J,P,A}, a::A) where{J,P,A} =
-	a === t.attr ? t : typeof(t)(t.site, t.anyfan, t.opposite, t.fan,
-			t.nextfan, t.firstcorner, t.vertex, a)
 
 @inline apex(t::CornerTable, c::Corner) = vertex(t, fan(t, c))
 
@@ -258,7 +282,7 @@ Returns a Vector of all vertices incident to the provided `faces`."""
 function face_vertices(t::CornerTable{J}, faces) where{J}
 	v = try_sizehint!(Vertex{J}[], 3*try_length(faces))
 	for f in faces
-		for_sides(f) do c
+		for_corners(f) do c
 			push!(v, apex(t, c))
 		end
 	end
@@ -334,7 +358,7 @@ function unlink_corner!(t::CornerTable, c::Corner)
 	return
 end
 @inline unlink_face!(t::CornerTable, f::Face) =
-	for_sides(c->unlink_corner!(t, c), f)
+	for_corners(c->unlink_corner!(t, c), f)
 """    RadialIterator{T,J}
 
 Radial iterator around an edge."""
@@ -568,12 +592,14 @@ function alloc_vertices!(t::CornerTable{J}, points) where{J}
 	fill!(@view(t.anyfan[old_nv+1:new_nv]), Fan(zero(J)))
 	return reinterpret(Vertex{J}, J(old_nv+1):J(new_nv))
 end
-"""    alloc_faces!(t, nf, [new_attrs])
+"""    alloc_faces!(t, n, attributes)
 
-Extends face storage for up to `nf`, filling with detached corners."""
-@inline function alloc_faces!(t::CornerTable{J}, nf, new_attrs) where{J}
+Extends face storage for  `n` new faces, filling with detached corners."""
+@inline function alloc_faces!(t::CornerTable{J}, n, attributes...) where{J}
 	old_nc = ncorners(t)
-	grow_nfaces!(t, nf, new_attrs)
+	old_nf = nfaces(t)
+	attr_idx = alloc_attributes!(t, n, attributes...)
+	grow_nfaces!(t, old_nf + n, attr_idx)
 
 	nc = ncorners(t)
 	fill!(@view(t.opposite[old_nc+1:nc]), Corner(zero(J)))
@@ -849,19 +875,27 @@ and optionally re-attaches all (corner, vertex) pairs from the seams."""
 	return t
 end
 #««2 Toplevel methods, calling steps 1, 2, 3.
-"""    append_faces!(t, triangles, [new_attrs], [seams]; method)
+"""    append_faces!(t, triangles, attributes...; seams, method)
 
-Rebuilds `t` to match the list of triangle faces provided.
-Optionally, appends matching `attrs` to the faces."""
-function append_faces!(t::CornerTable{J}, triangles, new_attrs,
-		seams=Seams{J}(); method = nothing) where{J}
-	check_attrtype(t, new_attrs)
+Appends new faces to `t`, building edge and fan connectivity.
+If passed `seams`, rebuilds data from previously detached faces.
+
+`attributes...` may be either one or two arguments:
+ - a single attribute (repeated to match the triangles),
+ - an iterator of `Attr{J}` indices (pointing into the existing attributes
+   table),
+ - or the 2 arguments `indices, attributes`, where the first one is a list
+   of indices pointing into the second ones, and the second one will be
+   appending into the existing attributes.
+"""
+function append_faces!(t::CornerTable{J}, triangles,
+		attributes...; seams::Seams{J} = Seams{J}(), method = nothing) where{J}
 	# This iterator will be run at least twice, we might as well allocate it:
 	triangles = maybe_collect(NTuple{3,J},
 		((J(Integer(v1)), J(Integer(v2)), J(Integer(v3)))
 		for (v1,v2,v3) in triangles))
 	old_nf = nfaces(t)
-	alloc_faces!(t, old_nf + length(triangles), new_attrs)
+	alloc_faces!(t, length(triangles), attributes...)
 
 	start = Corner(J(3*old_nf))
 	if isnothing(method)
@@ -880,20 +914,25 @@ function append_faces!(t::CornerTable{J}, triangles, new_attrs,
 	attach_faces!(t, triangles, start, seams)
 	return t
 end
-"""    CornerTable{J}(points, triangles, attrs)
+@inline _attr_type(a) = typeof(a)
+@inline _attr_type(indices, attributes) = eltype(attributes)
+"""    CornerTable{J}(points, triangles, attributes...)
 
 Builds a `CornerTable` structure from the geometric `points`,
 with triangular faces as triples of indices in `points`,
-and per-face `attr` aligned with the `triangles` list.
+and `attributes` being either a single attribute (repeated for all faces)
+or two arguments (indices and attribute list).
 
 If `points` is a `Vector` then it will be owned by the `CornerTable`,
 and possibly mutated; the caller should pass a copy
 if they want to retain the original vector. (I ♡ Rust.)"""
-@inline function CornerTable{J}(points, triangles, attrs;
+@inline function CornerTable{J}(points, triangles, attributes...;
 		method = :vertex) where{J}
-	t = CornerTable{J, eltype(points), eltype(attrs)}(undef, 0, 0, 0)
+	A = _attr_type(attributes...)
+	t = CornerTable{J, eltype(points), A}(undef, 0, 0, 0)
 	alloc_vertices!(t, points)
-	append_faces!(t, maybe_collect(NTuple{3,J}, triangles), attrs; method)
+	append_faces!(t, maybe_collect(NTuple{3,J}, triangles), attributes...;
+		method)
 	return t
 end
 @inline CornerTable(etc...; kw...) = CornerTable{Int32}(etc...; kw...)
@@ -998,7 +1037,7 @@ including all references to it.
 Overwrites pre-existing data attached to `dest`."""
 function move_face!(t::CornerTable, (src, dest)::Pair{<:Face,<:Face})
 	src == dest && return
-	for_sides(src, dest) do c_src, c_dest
+	for_corners(src, dest) do c_src, c_dest
 		move_corner!(t, c_src => c_dest)
 	end
 	attr!(t, dest, attr(t, src))
@@ -1020,7 +1059,7 @@ function unlink_faces!(t::CornerTable{J}, del_faces, seams) where{J}
 	purge_corners!(seams, del_faces)
 
 	for f in del_faces
-		for_sides(f) do c
+		for_corners(f) do c
 			for c1 in radial(t, c)
 				insorted(face(c1), del_faces) || push!(seams.unlinked, c1)
 			end
@@ -1041,7 +1080,7 @@ function free_faces!(t::CornerTable{J}, del_faces, seams) where{J}
 	# then applied as a batch after the search.
 	renames = corner_renames(seams)
 	nf = compact_indices!(del_faces, nfaces(t)) do keep_f, del_f
-		for_sides(keep_f, del_f) do c_src, c_dest
+		for_corners(keep_f, del_f) do c_src, c_dest
 			rename_corner!(seams, t, renames, c_src => c_dest)
 		end
 		move_face!(t, keep_f => del_f)
@@ -1076,7 +1115,6 @@ Replaces `del_faces` (face ids) with `add_triangles` (vertex triples).
 Complexity is output-sensitive."""
 function replace_faces!(t::CornerTable{J}, del_faces, add_triangles,
 		new_attrs) where{J}
-	check_attrtype(t, new_attrs)
 	isempty(del_faces) && isempty(add_triangles) && return t
 	del_faces = uniquesort!(maybe_collect(Face{J}, del_faces))
 	del_vertices = Iterators.flatten((
@@ -1086,33 +1124,48 @@ function replace_faces!(t::CornerTable{J}, del_faces, add_triangles,
 	seams = detach_vertices!(t, del_vertices)
 	unlink_faces!(t, del_faces, seams)
 	free_faces!(t, del_faces, seams)
-	return append_faces!(t, add_triangles, new_attrs, seams; method=:edge)
+	return append_faces!(t, add_triangles, new_attrs; seams, method=:edge)
 end
 
 #««1 Concatenation
 #««2 Raw concatenation
-struct FaceSource32
-	data::UInt64
+"""    ConsecutiveRanges
+Partition of `1:n` in consecutive ranges.
+Supports searching for the range containing a given integer in `1:n`:."""
+struct ConsecutiveRanges{J} <: AbstractVector{UnitRange{J}}
+	lastindex::Vector{J}
 end
-@inline source(s::FaceSource32) = (s.data >> 32) % Int32
-@inline sourceface(s::FaceSource32) = s.data % Int32
-@inline facesource(operand::Int32, face::Int32) =
-	FaceSource32(UInt64(UInt32(operand))<<32 | UInt64(UInt32(face)))
-@inline facesource(operand::Integer, face::Integer) = (operand, face)
-@inline facesource_type(::Type{J}) where{J} =
-	typeof(facesource(zero(J), zero(J)))
+@inline Base.size(r::ConsecutiveRanges) = (length(r.lastindex),)
+Base.@propagate_inbounds function Base.getindex(r::ConsecutiveRanges{J},
+		i::Integer) where{J}
+	@boundscheck checkbounds(r.lastindex, i)
+	start = isone(i) ? one(J) : @inbounds r.lastindex[i-1] + 1
+	return start:@inbounds(r.lastindex[i])
+end
+	
+"""    which_contains(consecutive_ranges, x)
 
-function Base.cat(tables::CornerTable{J,P}...) where{J,P}
+Returns the unique `i` such that `x ∈ r[i]`."""
+@inline function which_contains(r::ConsecutiveRanges{J}, x) where{J}
+	@boundscheck(one(J) ≤ Integer(x) ≤ last(r.lastindex)) ||
+		throw(BoundsError(r, x))
+	return J(searchsortedfirst(r.lastindex, J(Integer(x))))
+end
+
+function Base.cat(tables::CornerTable{J,P,A}...) where{J,P,A}
 	out_v = sum(nvertices(t) for t in tables)
 	out_f = sum(nfaces(t) for t in tables)
 	out_k = sum(nfans(t) for t in tables)
 
-	out = CornerTable{J,P,facesource_type(J)}(undef, out_v, out_f, out_k)
+	out = CornerTable{J,P,A}(undef, out_v, out_f, out_k)
+	last_attr = Vector{J}(undef, length(tables))
+	sizehint!(out.attributes, sum(length(t.attributes) for t in tables))
 
 	offset_v = 0
 	offset_c = 0
 	offset_k = 0
 	offset_f = 0
+	offset_a = 0
 	for (idx, t) in enumerate(tables)
 		tv, tc, tf, tk = nvertices(t), ncorners(t), nfaces(t), nfans(t)
 		@inbounds copyto!(out.site, 1+offset_v, t.site, 1, tv)
@@ -1138,16 +1191,20 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 		end
 		@inbounds @view(out.vertex[offset_k+1:offset_k+tk]) .=
 			t.vertex .+ Ref(Vertex(J(offset_v)))
+
 		@inbounds for f in 1:tf
-			out.attr[offset_f + f] = facesource(J(idx), J(f))
+			out.attr[offset_f + f] = t.attr[f] + offset_a
 		end
+		append!(out.attributes, t.attributes)
 
 		offset_v+= tv
 		offset_c+= tc
 		offset_k+= tk
 		offset_f+= tf
+		offset_a+= length(t.attributes)
+		last_attr[idx] = offset_a
 	end
-	return out
+	return (out, ConsecutiveRanges(last_attr))
 end
 #««2 `merge_vertices`: vertex deduplication
 """    move_vertex!(t, src => dest)
@@ -1192,7 +1249,7 @@ function merge_vertices!(t::CornerTable{J}, relation) where{J}
 	uniquesort!(del_faces)
 
 	add_triangles = sizehint!(NTuple{3,Vertex{J}}[], length(del_faces))
-	add_attrs = sizehint!(empty(t.attr), length(del_faces))
+	add_attrs = sizehint!(Attr{J}[], length(del_faces))
 	for f in del_faces
 		c = lastcorner(f)
 		v1 = map_vertex(apex(t, c-2))
