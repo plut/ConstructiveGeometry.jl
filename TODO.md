@@ -3,6 +3,9 @@
  + regrouper la vérification, l'élargissement en sous-modules, ArrayVec
  - triangulation: fast cases (4, 5 vertices)
  - corner table: replace_faces
+ - corefinement
+ - coplanar merging: detection of coplanarity by charts in the projective
+   space
 # Notable commits
   3c31e0c: last commit before libigl
   fe992e7: first changes in CornerTables.jl

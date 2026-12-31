@@ -62,51 +62,12 @@ function compact_indices!(f, indices::AbstractVector{T}, n::Integer) where{T}
 end
 
 #««1 Data structures
-#««2 `RepeatVector`
-"""    RepeatVector{T}
-
-An infinite-length vector with constant value."""
-struct RepeatVector{T} <: AbstractVector{T}
-	elt::T
-end
-# this vector should always be used on secondary struct fields:
-@inline Base.length(v::RepeatVector) = error("no length!")
-# and never iterated, of course
-@inline Base.getindex(v::RepeatVector, ::Integer) = v.elt
-@inline Base.checkbounds(::Type{Bool}, ::RepeatVector, _) = true
-@inline Base.sizehint!(v::RepeatVector, _) = v
-@inline Base.resize!(v::RepeatVector, _) = v
-@inline Base.getindex(v::RepeatVector, ::AbstractVector) = v
-@inline function Base.append!(v::RepeatVector, w::RepeatVector)
-	v.elt == w.elt ||
-		_throw_argerror("RepeatVector should have the same element")
-	return v
-end
-@inline Base.map(f, v::RepeatVector) = RepeatVector(f(v.elt))
-@inline Base.empty(v::RepeatVector) = v
-@inline function Base.push!(v::RepeatVector, x)
-	v.elt == x || _throw_argerror("pushing wrong element ", x,
-		" on RepeatVector of ", v.elt)
-	return v
-end
-
-const NothingVector = RepeatVector{Nothing}
-@inline NothingVector() = NothingVector(nothing)
-@inline NothingVector(::UndefInitializer, _) = NothingVector()
-@inline Base.setindex!(::NothingVector, ::Nothing, ::Integer) = nothing
-# used for initializing `attrs` for attribute-less tables:
-
 #««2 Type definition: named indices and `CornerTable`
 @NamedIndex Vertex v
 @NamedIndex Corner c
 @NamedIndex Fan k
 @NamedIndex Face f
 @NamedIndex Side s
-# Older naming scheme:
-#  @NamedIndex Edge e
-#  @NamedIndex Cell c
-#  @NamedIndex Node n
-
 """    ismultiple(corner)
 
 By convention, opposite corners are stored as:
@@ -190,15 +151,22 @@ struct CornerTable{J<:Signed,P,A}
 	firstcorner::Vector{Corner{J}}
 	vertex::Vector{Vertex{J}}
 	# TODO. attribute per face, possibly indexing into a global attr table.
-	attr::A
+	attr::Vector{A}
 end
+
+@inline CornerTable{J,P,A}(::UndefInitializer, nv, nf, nk) where{J,P,A} =
+	CornerTable{J,P,A}(
+		Vector{P}(undef, nv), Vector{Fan{J}}(undef, nv),
+		Vector{Corner{J}}(undef, 3nf), Vector{Fan{J}}(undef, 3nf),
+		Vector{Fan{J}}(undef, nk), Vector{Corner{J}}(undef, nk),
+			Vector{Vertex{J}}(undef, nk),
+		Vector{A}(undef, nf))
 
 @inline indextype(::Type{<:CornerTable{J}}) where{J} = J
 @inline indextype(::CornerTable{J}) where{J} = J
 @inline pointtype(::Type{<:CornerTable{J,P}}) where{J,P} = P
 @inline pointtype(::CornerTable{J,P}) where{J,P} = P
-@inline attrtype(::CornerTable{J,P,A}) where{J,P,A<:AbstractVector} =
-	eltype(A)
+@inline attrtype(::CornerTable{J,P,A}) where{J,P,A} = A
 @inline function check_attrtype(t::CornerTable, a)
 	eltype(a) ≠ attrtype(t) &&
 		_throw_argerror("need to pass attributes for the triangles, of type ",
@@ -206,12 +174,6 @@ end
 	return true
 end
 
-@inline CornerTable{J,P}(::UndefInitializer, nv, nf, nk, a) where{J,P} =
-	CornerTable{J,P,typeof(a)}(
-		Vector{P}(undef, nv), Vector{Fan{J}}(undef, nv),
-		Vector{Corner{J}}(undef, 3nf), Vector{Fan{J}}(undef, 3nf),
-		Vector{Fan{J}}(undef, nk), Vector{Corner{J}}(undef, nk),
-			Vector{Vertex{J}}(undef, nk), a)
 #««2 Storage
 @inline nvertices(t::CornerTable) = indextype(t)(length(t.site))
 @inline function nvertices!(t::CornerTable, n)
@@ -312,7 +274,7 @@ Link together the list of `corners`, depending on its length:
 TODO: add an optional matching iterator on vertices for reporting
 reversed edges.
 """
-function opposites!(t, corners)
+function opposites!(t::CornerTable, corners)
 	c1 = first(corners)
 	if length(corners) == 1 # isolated edge!
 		opposite!(t, c1, zero(c1))
@@ -459,7 +421,8 @@ end
 """    replace_in_loop!(t, fan1 => fan2)
 In the circular fan list, replaces the pointer to `fan1`
 by a pointer to `fan2`."""
-@inline function replace_in_loop!(t, (src, dest)::Pair{<:Fan,<:Fan},
+@inline function replace_in_loop!(t::CornerTable,
+		(src, dest)::Pair{<:Fan,<:Fan},
 		next = nextfan(t, src), v = vertex(t, src))
 	prev = prev_fan(t, src, next)
 	nextfan!(t, prev, dest)
@@ -585,7 +548,6 @@ end
 # └────────────┴───────────────────┘
 # Call graph:
 # append_faces!
-# ├─ create_table
 # ├─ alloc_faces!
 # ├┬ link_edges_edgesort!
 # │├┬ keyed_corners
@@ -594,21 +556,17 @@ end
 # │ └─ opposites!
 # └┬ attach_faces!
 #  └─ attach_vertex!
-"""    create_table(CornerTable{J}, points, attrs)
-Creates an empty table, filling the geometric info."""
-@inline function create_table(::Type{CornerTable{J}}, points,
-		a) where{J}
-	sites = maybe_collect(points)
-	nv = length(sites)
-	return CornerTable{J,eltype(sites),typeof(a)}(
-		sites, # site
-		fill(Fan(zero(J)), nv), # anyfan
-		Corner{J}[], # opposite
-		Fan{J}[], # fan
-		Fan{J}[], # nextfan
-		Corner{J}[], # firstcorner
-		Vertex{J}[], # vertex
-		a)
+"""    alloc_vertices!(t, points)
+
+Appends `points` as isolated vertices.
+Returns the range of allocated vertices."""
+function alloc_vertices!(t::CornerTable{J}, points) where{J}
+	old_nv = nvertices(t)
+	append!(t.site, points)
+	new_nv = nvertices(t)
+	resize!(t.anyfan, nvertices(t))
+	fill!(@view(t.anyfan[old_nv+1:new_nv]), Fan(zero(J)))
+	return reinterpret(Vertex{J}, J(old_nv+1):J(new_nv))
 end
 """    alloc_faces!(t, nf, [new_attrs])
 
@@ -895,8 +853,8 @@ end
 
 Rebuilds `t` to match the list of triangle faces provided.
 Optionally, appends matching `attrs` to the faces."""
-function append_faces!(t::CornerTable{J}, triangles,
-		new_attrs = NothingVector(), seams=Seams{J}(); method = nothing) where{J}
+function append_faces!(t::CornerTable{J}, triangles, new_attrs,
+		seams=Seams{J}(); method = nothing) where{J}
 	check_attrtype(t, new_attrs)
 	# This iterator will be run at least twice, we might as well allocate it:
 	triangles = maybe_collect(NTuple{3,J},
@@ -931,9 +889,10 @@ and per-face `attr` aligned with the `triangles` list.
 If `points` is a `Vector` then it will be owned by the `CornerTable`,
 and possibly mutated; the caller should pass a copy
 if they want to retain the original vector. (I ♡ Rust.)"""
-@inline function CornerTable{J}(points, triangles, attrs = NothingVector();
+@inline function CornerTable{J}(points, triangles, attrs;
 		method = :vertex) where{J}
-	t = create_table(CornerTable{J}, points, empty(attrs))
+	t = CornerTable{J, eltype(points), eltype(attrs)}(undef, 0, 0, 0)
+	alloc_vertices!(t, points)
 	append_faces!(t, maybe_collect(NTuple{3,J}, triangles), attrs; method)
 	return t
 end
@@ -1037,7 +996,7 @@ end
 Update a face's index (and the three attached corners),
 including all references to it.
 Overwrites pre-existing data attached to `dest`."""
-function move_face!(t, (src, dest)::Pair{<:Face,<:Face})
+function move_face!(t::CornerTable, (src, dest)::Pair{<:Face,<:Face})
 	src == dest && return
 	for_sides(src, dest) do c_src, c_dest
 		move_corner!(t, c_src => c_dest)
@@ -1091,13 +1050,32 @@ function free_faces!(t::CornerTable{J}, del_faces, seams) where{J}
 	# Apply the substitution to `seams`, maintaining the order.
 	apply_renames!(seams, renames)
 end
+"""    free_vertices!(t, del_vertices)
+
+Deallocates the passed unique-sorted `del_vertices` by tail-swapping.
+Assumes the vertices are already isolated.
+
+Returns the map of vertex renaming, sorted by old vertex,
+as a `Vector{NTuple{2,Vertex{J}}`.
+"""
+function free_vertices!(t::CornerTable{J},
+		del_vertices::AbstractVector{Vertex{J}}) where{J}
+	renamed = sizehint!(NTuple{2,Vertex{J}}[], length(del_vertices))
+	isempty(del_vertices) && return renamed
+	nv = compact_indices!(del_vertices, nvertices(t)) do keep_v, del_v
+		move_vertex!(t, keep_v => del_v)
+		push!(renamed, (keep_v, del_v))
+	end
+	nvertices!(t, nv)
+	return sort!(renamed; by=first)
+end
 #««2 User interface: `replace_faces`
 """    replace_faces!(t, del_faces, add_triangles, [new_attrs])
 
 Replaces `del_faces` (face ids) with `add_triangles` (vertex triples).
 Complexity is output-sensitive."""
 function replace_faces!(t::CornerTable{J}, del_faces, add_triangles,
-		new_attrs = NothingVector()) where{J}
+		new_attrs) where{J}
 	check_attrtype(t, new_attrs)
 	isempty(del_faces) && isempty(add_triangles) && return t
 	del_faces = uniquesort!(maybe_collect(Face{J}, del_faces))
@@ -1129,8 +1107,7 @@ function Base.cat(tables::CornerTable{J,P}...) where{J,P}
 	out_f = sum(nfaces(t) for t in tables)
 	out_k = sum(nfans(t) for t in tables)
 
-	out = CornerTable{J,P}(undef, out_v, out_f, out_k,
-		Vector{facesource_type(J)}(undef, out_f))
+	out = CornerTable{J,P,facesource_type(J)}(undef, out_v, out_f, out_k)
 
 	offset_v = 0
 	offset_c = 0
@@ -1233,13 +1210,10 @@ function merge_vertices!(t::CornerTable{J}, relation) where{J}
 	# are not the least member of their classes:
 	del_vertices = [elements(eqv)[i] for i in eachindex(elements(eqv))
 		if representative_index(eqv, i) ≠ i]
-	renamed_vertices = sizehint!(NTuple{2,Vertex{J}}[], length(del_vertices))
-	nv = compact_indices!(del_vertices, nvertices(t)) do keep_v, del_v
-		move_vertex!(t, keep_v => del_v)
-		push!(renamed_vertices, (keep_v, del_v))
-	end
-	nvertices!(t, nv)
-	sort!(renamed_vertices; by=first)
+	renamed_vertices = free_vertices!(t, del_vertices)
+
+	# updates the renaming list of merged vertex with the effects of the
+	# compaction:
 	target = Vector{Vertex{J}}(undef, length(elements(eqv)))
 	for i in eachindex(elements(eqv))
 		r = elements(eqv)[representative_index(eqv, i)]

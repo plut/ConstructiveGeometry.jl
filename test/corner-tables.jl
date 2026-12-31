@@ -72,20 +72,20 @@ end
 
 	t_tet = nothing
 	for method in (:vertex, :edge)
-		t = @inferred CT.CornerTable(pts_tet, faces_tet; method)
+		t = @inferred CT.CornerTable(pts_tet, faces_tet, Int32[1,2,3,4]; method)
 		t_tet = t
 		check_invariants(t)
 		@test CT.nvertices(t) == 4
 		@test CT.nfaces(t) == 4
 		@test CT.nfans(t) == 4
-		@test t.attr isa CT.NothingVector
+		@test t.attr isa Vector{Int32}
 	end
 
 	# 2. Mesh with boundary: two triangles sharing 1 interior edge
 	faces_quad = [(1, 2, 3), (1, 3, 4)]
 	t_quad = nothing
 	for method in (:vertex, :edge)
-		t = CT.CornerTable(pts_tet, faces_quad; method)
+		t = CT.CornerTable(pts_tet, faces_quad, Int32[1,2]; method)
 		t_quad = t
 		check_invariants(t)
 		@test CT.nfaces(t) == 2
@@ -107,7 +107,7 @@ end
 	]
 	faces_nm = [(1, 2, 3), (1, 2, 4), (1, 2, 5)]
 	for method in (:vertex, :edge)
-		t = CT.CornerTable(pts_nm, faces_nm; method)
+		t = CT.CornerTable(pts_nm, faces_nm, Int32[1,2,3]; method)
 		check_invariants(t)
 		@test CT.nfaces(t) == 3
 		@test length(collect(CT.fans(t, CT.Vertex{Int32}(1)))) == 3
@@ -192,8 +192,8 @@ end
 		SA[0., 1., 0.], SA[0., 0., 1.], SA[0., -1., 0.],
 		SA[0.5, 0.5, 0.],
 	]
-	t_nm = CT.CornerTable(pts_nm, [(1, 2, 3), (1, 2, 4), (1, 2, 5)])
-	CT.replace_faces!(t_nm, [CT.Face(Int32(1))], [(1, 6, 3), (6, 2, 3)])
+	t_nm = CT.CornerTable(pts_nm, [(1, 2, 3), (1, 2, 4), (1, 2, 5)], Int32[1,2,3])
+	CT.replace_faces!(t_nm, [CT.Face(Int32(1))], [(1, 6, 3), (6, 2, 3)], Int32[11,12])
 	check_invariants(t_nm)
 	@test CT.nfaces(t_nm) == 4
 end
@@ -209,8 +209,8 @@ end
 	check_invariants(t_noop)
 
 	# 2. Welding two disjoint triangles along a shared edge (1, 3) <-> (4, 5)
-	t1 = CT.CornerTable([SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.]], [(1, 2, 3)])
-	t2 = CT.CornerTable([SA[0., 0., 0.], SA[0., 1., 0.], SA[-1., 0., 0.]], [(1, 2, 3)])
+	t1 = CT.CornerTable([SA[0., 0., 0.], SA[1., 0., 0.], SA[0., 1., 0.]], [(1, 2, 3)],[1])
+	t2 = CT.CornerTable([SA[0., 0., 0.], SA[0., 1., 0.], SA[-1., 0., 0.]], [(1, 2, 3)],[2])
 	t_weld = cat(t1, t2) # vertices: 1..3 from t1, 4..6 from t2
 	res_weld = CT.merge_vertices!(t_weld, [(1, 4), (3, 5)])
 	check_invariants(t_weld)
@@ -259,10 +259,10 @@ end
 	@test CT.site(t_strip, CT.Vertex(Int32(2))) == SA[2.5, 1., 0.]
 
 	# 5. Attribute-less (NothingVector) merge
-	t_noattr = CT.CornerTable(copy(pts_strip), faces_strip)
+	t_noattr = CT.CornerTable(copy(pts_strip), faces_strip, Int32[1,2,3,4])
 	CT.merge_vertices!(t_noattr, [(1, 2), (5, 6)])
 	check_invariants(t_noattr)
 	@test CT.nvertices(t_noattr) == 4
 	@test CT.nfaces(t_noattr) == 2
-	@test t_noattr.attr isa CT.NothingVector
+	@test t_noattr.attr isa Vector{Int32}
 end
