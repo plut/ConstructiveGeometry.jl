@@ -351,7 +351,7 @@ function search!(found, tree::BoxTree, box, stack = Int[])
 end
 
 """    SpatialSorting.intersections([T = Int32,] boxes)
-The set of all non-empty intersection of the boxes,
+The set of all non-empty intersections of the boxes,
 as an iterator over pairs of unordered indices.
 Complexity is quasi-linear in the number of boxes,
 but also depends on the number of intersecting pairs. """

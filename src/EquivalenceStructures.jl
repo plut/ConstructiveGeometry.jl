@@ -433,8 +433,7 @@ returns `(n, nothing)`."""
 """    EquivalenceStructure{J<:Integer,V}
 
 Equivalence structure for arbitrary (sortable) objects,
-including when the objects are sparse.
-"""
+including when the objects are sparse."""
 struct EquivalenceStructure{J<:Integer,V}
 	# `elements`: unique sorted list of elements in the relation
 	# `repr`: maps indices of `elements` to the index of
@@ -481,6 +480,10 @@ or `x` itself if it does not belong to the relation."""
 	isempty(i) && return x
 	return eqv.elements[eqv.repr_index[first(i)]]
 end
+""""Iterator over `(element, representative)` pairs for non-root elements."""
+@inline substitutions(s::EquivalenceStructure) =
+	((s.elements[i] => s.elements[s.root_idx[i]])
+	 for i in eachindex(s.elements) if s.root_idx[i] ≠ i)
 
 #  """   lowest_representatives(relation, elements)
 #  

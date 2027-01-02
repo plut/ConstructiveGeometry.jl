@@ -235,28 +235,42 @@ pointing into the new attributes, matching the indices."""
 end
 
 #««2 Accessors
-@inline site(t::CornerTable, v::Vertex) = t.site[Integer(v)]
-@inline site!(t::CornerTable, v::Vertex, x) = t.site[Integer(v)] = x
-@inline anyfan(t::CornerTable, v::Vertex) = t.anyfan[Integer(v)]
-@inline anyfan!(t::CornerTable, v::Vertex, x) = t.anyfan[Integer(v)] = x
+Base.@propagate_inbounds site(t::CornerTable, v::Vertex) = t.site[Integer(v)]
+Base.@propagate_inbounds site!(t::CornerTable, v::Vertex, x) =
+	t.site[Integer(v)] = x
+Base.@propagate_inbounds anyfan(t::CornerTable, v::Vertex) =
+	t.anyfan[Integer(v)]
+Base.@propagate_inbounds anyfan!(t::CornerTable, v::Vertex, x) =
+	t.anyfan[Integer(v)] = x
 
-@inline opposite(t::CornerTable, c::Corner) = t.opposite[Integer(c)]
-@inline opposite!(t::CornerTable, c::Corner, x) = t.opposite[Integer(c)] = x
-@inline fan(t::CornerTable, c::Corner) = t.fan[Integer(c)]
-@inline fan!(t::CornerTable, c::Corner, x) = t.fan[Integer(c)] = x
+Base.@propagate_inbounds opposite(t::CornerTable, c::Corner) =
+	t.opposite[Integer(c)]
+Base.@propagate_inbounds opposite!(t::CornerTable, c::Corner, x) =
+	t.opposite[Integer(c)] = x
+Base.@propagate_inbounds fan(t::CornerTable, c::Corner) = t.fan[Integer(c)]
+Base.@propagate_inbounds fan!(t::CornerTable, c::Corner, x) =
+	t.fan[Integer(c)] = x
+Base.@propagate_inbounds eachface(t::CornerTable{J}) where{J} =
+	reinterpret(Face{J}, J(1):J(nfaces(t)))
 
-@inline nextfan(t::CornerTable, k::Fan) = t.nextfan[Integer(k)]
-@inline nextfan!(t::CornerTable, k::Fan, x) = t.nextfan[Integer(k)] = x
-@inline firstcorner(t::CornerTable, k::Fan) = t.firstcorner[Integer(k)]
-@inline firstcorner!(t::CornerTable, k::Fan, x) =
+Base.@propagate_inbounds nextfan(t::CornerTable, k::Fan) =
+	t.nextfan[Integer(k)]
+Base.@propagate_inbounds nextfan!(t::CornerTable, k::Fan, x) =
+	t.nextfan[Integer(k)] = x
+Base.@propagate_inbounds firstcorner(t::CornerTable, k::Fan) =
+	t.firstcorner[Integer(k)]
+Base.@propagate_inbounds firstcorner!(t::CornerTable, k::Fan, x) =
 	t.firstcorner[Integer(k)] = x
-@inline vertex(t::CornerTable, k::Fan) = t.vertex[Integer(k)]
-@inline vertex!(t::CornerTable, k::Fan, x) = t.vertex[Integer(k)] = x
+Base.@propagate_inbounds vertex(t::CornerTable, k::Fan) = t.vertex[Integer(k)]
+Base.@propagate_inbounds vertex!(t::CornerTable, k::Fan, x) =
+	t.vertex[Integer(k)] = x
 
-@inline attr(t::CornerTable, f::Face) = t.attr[Integer(f)]
-@inline attr!(t::CornerTable, f::Face, x) = t.attr[Integer(f)] = x
+Base.@propagate_inbounds attr(t::CornerTable, f::Face) = t.attr[Integer(f)]
+Base.@propagate_inbounds attr!(t::CornerTable, f::Face, x) =
+	t.attr[Integer(f)] = x
 
-@inline apex(t::CornerTable, c::Corner) = vertex(t, fan(t, c))
+Base.@propagate_inbounds apex(t::CornerTable, c::Corner) =
+	vertex(t, fan(t, c))
 
 """    pushfan!(t, corner, vertex)
 
@@ -276,7 +290,6 @@ and returns its `Fan` index."""
 	end
 	return k1
 end
-
 """    face_vertices(t, faces)
 Returns a Vector of all vertices incident to the provided `faces`."""
 function face_vertices(t::CornerTable{J}, faces) where{J}
@@ -287,6 +300,20 @@ function face_vertices(t::CornerTable{J}, faces) where{J}
 		end
 	end
 	return v
+end
+#««2 Geometry accessors
+Base.@propagate_inbounds function face_vertices(t::CornerTable{J},
+		f::Face{J}) where{J}
+	c = lastcorner(f)
+	@boundscheck checkbounds(t.fan, c)
+	return @inbounds((apex(t, c-2), apex(t, c-1), apex(t, c)))
+end
+Base.@propagate_inbounds function face_sites(t::CornerTable{J},
+		f::Face{J}) where{J}
+	c = lastcorner(f)
+	@boundscheck checkbounds(t.fan, c)
+	return @inbounds((site(t, apex(t, c-2)), site(t, apex(t, c-1)),
+		site(t, apex(t, c))))
 end
 #««2 Radial walking: opposites!, unlink_corner!, for_radial
 """    opposites!(t, corners)
@@ -1135,6 +1162,7 @@ Supports searching for the range containing a given integer in `1:n`:."""
 struct ConsecutiveRanges{J} <: AbstractVector{UnitRange{J}}
 	lastindex::Vector{J}
 end
+@inline ConsecutiveRanges{J}() where{J} = ConsecutiveRanges{J}(J[])
 @inline Base.size(r::ConsecutiveRanges) = (length(r.lastindex),)
 Base.@propagate_inbounds function Base.getindex(r::ConsecutiveRanges{J},
 		i::Integer) where{J}
@@ -1142,7 +1170,14 @@ Base.@propagate_inbounds function Base.getindex(r::ConsecutiveRanges{J},
 	start = isone(i) ? one(J) : @inbounds r.lastindex[i-1] + 1
 	return start:@inbounds(r.lastindex[i])
 end
-	
+"""    push!(consecutive_ranges, n::Integer)
+Appends a range of length `n` at the end."""
+@inline function Base.push!(r::ConsecutiveRanges{J}, n::Integer) where{J}
+	offset = isempty(r.lastindex) ? zero(J) : last(r.lastindex)
+	push!(r.lastindex, J(offset + n))
+	return r
+end
+
 """    which_contains(consecutive_ranges, x)
 
 Returns the unique `i` such that `x ∈ r[i]`."""
